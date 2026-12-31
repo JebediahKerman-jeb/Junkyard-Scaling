@@ -1,0 +1,22 @@
+{
+  "spec": "2.0",
+  "mod_id": "JunkyardScaling",
+  "name": "Junkyard Scaling",
+  "author": "Jebediah Kerman, Codex",
+  "description": "Universal part and assembly scaling with resource and property scaling, 2x thrust and joint stress tolerance, and plume scaling.",
+  "version": "1.0.0",
+  "main_assembly": "JunkyardScaling.dll",
+  "ksp2_version": {
+    "min": "0.2.9",
+    "max": "0.2.9.*"
+  },
+  "dependencies": [
+    {
+      "id": "SpaceWarp2",
+      "version": {
+        "min": "2.0.0",
+        "max": "*"
+      }
+    }
+  ]
+}
