@@ -1,12 +1,12 @@
 # Junkyard-Scaling
 A KSP 2 Redux mod that resizes individual parts or entire craft, scaling resources, mass, thrust, plumes, and MOAR along with them.
-Requirements
+Requirements:
 
     Kerbal Space Program 2
     KSP 2 Redux
     SpaceWarp 2
 
-Install
+Install:
 
     Download and extract the Junkyard Scaling release.
     Copy the included JunkyardScaling folder into your KSP 2 mods folder (for a default Steam install: Kerbal Space Program 2/mods)
