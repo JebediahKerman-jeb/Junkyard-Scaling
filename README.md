@@ -15,3 +15,5 @@ Install:
 In the VAB, press J or use the app bar button to open the scaling panel. With the panel open, right-click a part to select it.
 
 What if you typed MOAR into the scale box?
+
+AI USAGE DISCLAIMER: I take absolutely zero credit for the code, that was done by Codex. This is vibecoded, tried to squash as many as possible, but expect bugs.
