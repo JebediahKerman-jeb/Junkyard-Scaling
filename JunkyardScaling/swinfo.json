@@ -3,8 +3,8 @@
   "mod_id": "JunkyardScaling",
   "name": "Junkyard Scaling",
   "author": "Jebediah Kerman, Codex",
-  "description": "Universal part and craft scaling with resource, mass, thrust, area-based aerodynamic, supported module, and craft marker scaling.",
-  "version": "1.1.0",
+  "description": "Universal part and craft scaling with resources, mass, thrust, area-based aerodynamics, and atmosphere-aware distant rendering.",
+  "version": "1.1.5",
   "main_assembly": "JunkyardScaling.dll",
   "ksp2_version": {
     "min": "0.2.9",

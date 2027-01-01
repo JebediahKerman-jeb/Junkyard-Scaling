@@ -34,11 +34,11 @@ using UnityEngine.SceneManagement;
 [assembly: TargetFramework(".NETStandard,Version=v2.1", FrameworkDisplayName = ".NET Standard 2.1")]
 [assembly: AssemblyCompany("Jebediah Kerman, Codex")]
 [assembly: AssemblyConfiguration("Release")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyFileVersion("1.1.5.0")]
+[assembly: AssemblyInformationalVersion("1.1.5")]
 [assembly: AssemblyProduct("Junkyard Scaling")]
 [assembly: AssemblyTitle("Junkyard Scaling")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.5.0")]
 namespace Microsoft.CodeAnalysis
 {
 	[CompilerGenerated]
@@ -1512,6 +1512,11 @@ namespace JunkyardScaling
 			}
 		}
 
+		internal static void Forget(Guid id)
+		{
+			if (id != Guid.Empty) Launches.Remove(id);
+		}
+
 		internal static void ClearTransientState()
 		{
 			int snapshotCount = Launches.Count;
@@ -2339,6 +2344,26 @@ namespace JunkyardScaling
 		private static void Prefix(PartComponent __instance)
 		{
 			FlightScaleBridge.PrepareFlightAttachmentNodes(__instance);
+		}
+	}
+	[HarmonyPatch(typeof(PartComponent), "OnPartDestroyed", new Type[] { typeof(bool) })]
+	internal static class DestroyedPartScaleCleanupPatch
+	{
+		private static void Postfix(PartComponent __instance)
+		{
+			Guid id = __instance?.GlobalId.Guid ?? Guid.Empty;
+			ScalingCameraZoom.RemovePartScale(id);
+			FlightScaleBridge.Forget(id);
+		}
+	}
+	[HarmonyPatch(typeof(PartComponent), "OnDispose")]
+	internal static class DisposedPartScaleCleanupPatch
+	{
+		private static void Postfix(PartComponent __instance)
+		{
+			Guid id = __instance?.GlobalId.Guid ?? Guid.Empty;
+			ScalingCameraZoom.RemovePartScale(id);
+			FlightScaleBridge.Forget(id);
 		}
 	}
 	[HarmonyPatch]

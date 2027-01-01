@@ -17,11 +17,8 @@ namespace JunkyardScaling;
 internal static class ScalingCameraZoom
 {
 	private const float MaxDistanceMultiplier = 30f;
-	// Keep the render distance below the extreme ranges that break Redux's
-	// Keep the render distance below the extreme ranges that break Redux's
-	// camera-aligned atmospheric depth volume, while allowing large scaled craft
-	// to remain visible from much farther away.
-	private const double MaxFarClipMeters = 1000000.0;
+	// Extended range is enabled only above the atmosphere; keep the distant-view cap at 50,000 km.
+	private const double MaxFarClipMeters = 50000000.0;
 	private static readonly Dictionary<Guid, PartScaleInfo> PartScales = new Dictionary<Guid, PartScaleInfo>();
 	private static ConditionalWeakTable<Camera, CameraFarClipState> CameraFarClipStates = new ConditionalWeakTable<Camera, CameraFarClipState>();
 	private static ConditionalWeakTable<CameraTweakables, CameraTweakableState> CameraTweakableStates = new ConditionalWeakTable<CameraTweakables, CameraTweakableState>();
@@ -33,6 +30,7 @@ internal static class ScalingCameraZoom
 	private static float baseFlightMaxDistance = float.NaN;
 	private static double expandedFlightMaxDistance;
 	private static double largestScaledPartSizeMeters;
+	private static bool extendedRangeAllowed;
 	private static float DistanceMultiplier => Mathf.Clamp(Mathf.Max(1f, maxScale), 1f, MaxDistanceMultiplier);
 
 	internal readonly struct PartScaleInfo
@@ -93,6 +91,12 @@ internal static class ScalingCameraZoom
 		RecalculateScaleRange();
 	}
 
+	internal static void RemovePartScale(Guid partId)
+	{
+		if (partId == Guid.Empty || !PartScales.Remove(partId)) return;
+		RecalculateScaleRange();
+	}
+
 	private static void RecalculateScaleRange()
 	{
 		maxScale = 1f;
@@ -114,6 +118,33 @@ internal static class ScalingCameraZoom
 			: baseFlightMaxDistance * DistanceMultiplier;
 	}
 
+	internal static void UpdateAtmosphereRangeContext(double cameraDistance, CelestialBodyData body)
+	{
+		if (body == null)
+		{
+			extendedRangeAllowed = true;
+			return;
+		}
+
+		if (!body.hasAtmosphere || body.atmosphereDepth <= 0.0)
+		{
+			extendedRangeAllowed = true;
+			return;
+		}
+
+		double surfaceRadius = body.radius - body.oceanAltitude;
+		double altitude = cameraDistance - surfaceRadius;
+		if (double.IsNaN(altitude) || double.IsInfinity(altitude)) return;
+
+		// Hysteresis prevents repeated toggling at the top of the atmosphere.
+		double enterAltitude = body.atmosphereDepth + 5000.0;
+		double exitAltitude = Math.Max(0.0, body.atmosphereDepth - 2000.0);
+		if (extendedRangeAllowed)
+			extendedRangeAllowed = altitude >= exitAltitude;
+		else
+			extendedRangeAllowed = altitude >= enterAltitude;
+	}
+
 	internal static void ApplyFlightRange(ref CameraTweakables tweakables)
 	{
 		if (tweakables == null) return;
@@ -121,7 +152,9 @@ internal static class ScalingCameraZoom
 		RefreshCameraTweakableBaseline(tweakables, state);
 		baseFlightMaxDistance = (float)state.BaseMaxDistance;
 		RecalculateFlightDistance();
-		double targetMaxDistance = Math.Max(state.BaseMaxDistance, state.BaseMaxDistance * DistanceMultiplier);
+		double targetMaxDistance = extendedRangeAllowed
+			? Math.Max(state.BaseMaxDistance, state.BaseMaxDistance * DistanceMultiplier)
+			: state.BaseMaxDistance;
 		tweakables.maxDistance = targetMaxDistance;
 		state.LastAppliedMaxDistance = targetMaxDistance;
 	}
@@ -178,7 +211,7 @@ internal static class ScalingCameraZoom
 	{
 		get
 		{
-			if (PartScales.Count == 0 || expandedFlightMaxDistance <= 0.0) return 0.0;
+			if (!extendedRangeAllowed || PartScales.Count == 0 || expandedFlightMaxDistance <= 0.0) return 0.0;
 			double required = Math.Max(expandedFlightMaxDistance * 1.25, expandedFlightMaxDistance + largestScaledPartSizeMeters * 2.5);
 			return Math.Min(MaxFarClipMeters, required);
 		}
@@ -199,7 +232,9 @@ internal static class ScalingCameraZoom
 		if (camera == null) return;
 		CameraFarClipState state = GetCameraFarClipState(camera);
 		RefreshCameraBaseline(camera, state);
-		double scaledBaseline = Math.Min(MaxFarClipMeters, state.BaseFarClipPlane * DistanceMultiplier);
+		double scaledBaseline = extendedRangeAllowed
+			? Math.Min(MaxFarClipMeters, state.BaseFarClipPlane * DistanceMultiplier)
+			: state.BaseFarClipPlane;
 		ApplyFarClipDistance(camera, Math.Max(scaledBaseline, RequiredFarClipPlane));
 	}
 
@@ -302,6 +337,7 @@ internal static class ScalingCameraZoom
 		baseFlightMaxDistance = float.NaN;
 		expandedFlightMaxDistance = 0.0;
 		largestScaledPartSizeMeters = 0.0;
+		extendedRangeAllowed = false;
 		CameraFarClipStates = new ConditionalWeakTable<Camera, CameraFarClipState>();
 		CameraTweakableStates = new ConditionalWeakTable<CameraTweakables, CameraTweakableState>();
 		localPartsLayer = -2;
@@ -333,8 +369,9 @@ internal static class ExtendFlightPhysicsRenderDistanceEachFramePatch
 [HarmonyPatch(typeof(CameraClipPlaneManager), nameof(CameraClipPlaneManager.FarClipPlane), new Type[] { typeof(double), typeof(CelestialBodyData), typeof(PQSData) })]
 internal static class ExtendReduxLocalCameraFarClipPatch
 {
-	private static void Postfix(ref float __result)
+	private static void Postfix(double __0, CelestialBodyData __1, ref float __result)
 	{
+		ScalingCameraZoom.UpdateAtmosphereRangeContext(__0, __1);
 		double required = ScalingCameraZoom.RequiredFarClipPlane;
 		if (required > __result) __result = (float)required;
 	}

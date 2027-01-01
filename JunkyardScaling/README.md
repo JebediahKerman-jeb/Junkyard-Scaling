@@ -1,8 +1,8 @@
 # Junkyard Scaling
 
-**Version 1.1.0**
+**Version 1.1.5**
 
-Junkyard Scaling is a KSP 2 Redux mod that resizes individual parts or an entire craft in the VAB. It can also scale resources, dry mass, thrust, decoupler impulse, aerodynamic lift and other supported part properties.
+Junkyard Scaling is a KSP 2 Redux mod for resizing individual parts or an entire craft in the VAB. It can also scale resources, dry mass, thrust, decoupler impulse, aerodynamic lift, and other supported part properties.
 
 ## Requirements
 
@@ -21,25 +21,26 @@ Junkyard Scaling is a KSP 2 Redux mod that resizes individual parts or an entire
 
 - In the VAB, press **J** or select the Junkyard Scaling app bar button to open the menu.
 - With the menu open, **right-click** a part to select it for scaling. Left-click still works normally for building.
-- Choose **Part** to resize the selected part, or **Assembly** to resize the entire craft.
+- Choose **Part** to resize the selected part, or **Assembly** to resize the craft.
 - Use the size controls to enter a size or make step changes. Additional limits and options are under Advanced Settings.
 
-What if you typed **MOAR** into the scale box?
+What if you typed **MOAR**?
 
 ## Scale limits
 
-The hard size range is **0.1 m to 25,000,000 m**. The 25,000,000 m ceiling is experimental and has no practical use in normal play. KSP 2 and Unity can clip, cull, or struggle with parts far below that size, performance and rendering are not guaranteed at extreme scales. (I will NOT take responsibility for any PCs hunting you down after you use that scale)
+The hard part-size range is **0.1 m to 25,000,000 m**. The 25,000,000 m ceiling is experimental and has no practical use in normal play. KSP 2 and Unity can clip, cull, or struggle with parts far below that size.
 
-## Known limitations
+The flight camera can extend part rendering range up to **50,000 km** when the camera is outside an atmosphere. This limit controls camera visibility; it does not change the part-size limit.
 
-- Parts can still disappear at extreme camera distances. Attempts at fixing this have been made, but they resulted in either Kerbin's atmosphere disappearing or camera clipping consuming Kerbin.
-- Fairings still don't work
+## Known limitation
 
-## Changelog for v1.1.0
+Generated fairing shells do not consistently resize with their bases.
 
-- CoM, CoP, CoT markers, and the part offset/rotate gizmo now follow craft scaling.
-- Added MOAR part module support, for example solar panel EC generation, light cast distance, better thrust scaling...
-- Updated scale limits. The 25,000,000 m hard ceiling remains experimental.
-- Removed legacy buttons from Junkyard Scaling UI.
-- Added an option to disable the VAB from rendering and remove camera constraints.
-- Multiple bugfixes. However, I can guarantee that some remain....  
+## Changelog
+
+### 1.1.5
+
+- Added atmosphere-aware distant rendering, extending the camera range above the atmosphere while keeping the normal range near the surface.
+- Increased the extended rendering cap to 50,000 km.
+- Clear destroyed parts from the scaled-part camera registry so obsolete scale data does not keep the render range elevated.
+- Retained the part and assembly scaling, resources, mass, thrust, markers, and gizmo improvements from 1.1.0.
