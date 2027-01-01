@@ -97,6 +97,12 @@ internal static class ScalingCameraZoom
 		RecalculateScaleRange();
 	}
 
+	internal static void SetExtendedRangeEnabled(bool enabled)
+	{
+		if (!enabled) extendedRangeAllowed = false;
+		ReapplyTrackedCameraSettings();
+	}
+
 	private static void RecalculateScaleRange()
 	{
 		maxScale = 1f;
@@ -120,6 +126,11 @@ internal static class ScalingCameraZoom
 
 	internal static void UpdateAtmosphereRangeContext(double cameraDistance, CelestialBodyData body)
 	{
+		if (!ScalingSettings.ExtendFlightRenderDistance)
+		{
+			extendedRangeAllowed = false;
+			return;
+		}
 		if (body == null)
 		{
 			extendedRangeAllowed = true;
@@ -152,7 +163,7 @@ internal static class ScalingCameraZoom
 		RefreshCameraTweakableBaseline(tweakables, state);
 		baseFlightMaxDistance = (float)state.BaseMaxDistance;
 		RecalculateFlightDistance();
-		double targetMaxDistance = extendedRangeAllowed
+		double targetMaxDistance = ScalingSettings.ExtendFlightRenderDistance && extendedRangeAllowed
 			? Math.Max(state.BaseMaxDistance, state.BaseMaxDistance * DistanceMultiplier)
 			: state.BaseMaxDistance;
 		tweakables.maxDistance = targetMaxDistance;
@@ -211,7 +222,7 @@ internal static class ScalingCameraZoom
 	{
 		get
 		{
-			if (!extendedRangeAllowed || PartScales.Count == 0 || expandedFlightMaxDistance <= 0.0) return 0.0;
+			if (!ScalingSettings.ExtendFlightRenderDistance || !extendedRangeAllowed || PartScales.Count == 0 || expandedFlightMaxDistance <= 0.0) return 0.0;
 			double required = Math.Max(expandedFlightMaxDistance * 1.25, expandedFlightMaxDistance + largestScaledPartSizeMeters * 2.5);
 			return Math.Min(MaxFarClipMeters, required);
 		}
@@ -232,7 +243,7 @@ internal static class ScalingCameraZoom
 		if (camera == null) return;
 		CameraFarClipState state = GetCameraFarClipState(camera);
 		RefreshCameraBaseline(camera, state);
-		double scaledBaseline = extendedRangeAllowed
+		double scaledBaseline = ScalingSettings.ExtendFlightRenderDistance && extendedRangeAllowed
 			? Math.Min(MaxFarClipMeters, state.BaseFarClipPlane * DistanceMultiplier)
 			: state.BaseFarClipPlane;
 		ApplyFarClipDistance(camera, Math.Max(scaledBaseline, RequiredFarClipPlane));

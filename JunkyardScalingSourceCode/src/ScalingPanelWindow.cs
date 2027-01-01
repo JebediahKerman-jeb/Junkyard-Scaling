@@ -38,6 +38,7 @@ internal static class ScalingPanelWindow
 	private static Toggle? scalePartPropertiesToggle;
 	private static Toggle? disableVabAssemblySizeLimitToggle;
 	private static Toggle? hideVabEnvironmentToggle;
+	private static Toggle? extendFlightRenderDistanceToggle;
 	private static Toggle? advancedSettingsToggle;
 	private static VisualElement? advancedSettingsContent;
 	private static bool advancedSettingsOpen;
@@ -126,6 +127,7 @@ internal static class ScalingPanelWindow
 		scalePartPropertiesToggle = null;
 		disableVabAssemblySizeLimitToggle = null;
 		hideVabEnvironmentToggle = null;
+		extendFlightRenderDistanceToggle = null;
 		advancedSettingsToggle = null;
 		advancedSettingsContent = null;
 		scaleSliderUserInput = false;
@@ -419,6 +421,14 @@ internal static class ScalingPanelWindow
 		environmentNote.style.whiteSpace = WhiteSpace.Normal;
 		environmentNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
 		advancedSettingsContent.Add(environmentNote);
+		advancedSettingsContent.Add(MakeSectionLabel("FLIGHT RENDERING"));
+		extendFlightRenderDistanceToggle = BuildToggleRow(advancedSettingsContent, "jk-extend-flight-render-distance", "Extend flight render distance (Experimental)", ScalingSettings.ExtendFlightRenderDistance, value => ScalingSettings.SetExtendFlightRenderDistance(value));
+		Label renderDistanceNote = MakeLabel("Extends distant part rendering up to 50,000 km above atmospheres. May affect planetary atmosphere rendering.", "jk-settings-note");
+		renderDistanceNote.style.fontSize = 10f;
+		renderDistanceNote.style.marginTop = 2f;
+		renderDistanceNote.style.whiteSpace = WhiteSpace.Normal;
+		renderDistanceNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
+		advancedSettingsContent.Add(renderDistanceNote);
 		section.Add(advancedSettingsContent);
 		return section;
 	}
@@ -741,6 +751,7 @@ internal static class ScalingPanelWindow
 		scalePartPropertiesToggle?.SetValueWithoutNotify(ScalingSettings.ScalePartProperties);
 		disableVabAssemblySizeLimitToggle?.SetValueWithoutNotify(ScalingSettings.DisableVabAssemblySizeLimit);
 		hideVabEnvironmentToggle?.SetValueWithoutNotify(ScalingSettings.HideVabEnvironment);
+		extendFlightRenderDistanceToggle?.SetValueWithoutNotify(ScalingSettings.ExtendFlightRenderDistance);
 		advancedSettingsToggle?.SetValueWithoutNotify(advancedSettingsOpen);
 		if (advancedSettingsContent != null)
 		{

@@ -12,6 +12,7 @@ internal static class ScalingSettings
 	private const string ScalePartPropertiesKey = "JunkyardScaling.ScalePartProperties";
 	private const string DisableVabAssemblySizeLimitKey = "JunkyardScaling.DisableVabAssemblySizeLimit";
 	private const string HideVabEnvironmentKey = "JunkyardScaling.HideVabEnvironment";
+	private const string ExtendFlightRenderDistanceKey = "JunkyardScaling.ExtendFlightRenderDistance";
 	private static bool loaded;
 	private static float minSizeMeters = 0.1f;
 	private static float maxSizeMeters = 25000000f;
@@ -19,6 +20,7 @@ internal static class ScalingSettings
 	private static bool scalePartProperties = true;
 	private static bool disableVabAssemblySizeLimit;
 	private static bool hideVabEnvironment;
+	private static bool extendFlightRenderDistance;
 
 	internal static event Action? Changed;
 	internal static float MinSizeMeters { get { EnsureLoaded(); return minSizeMeters; } }
@@ -27,6 +29,7 @@ internal static class ScalingSettings
 	internal static bool ScalePartProperties { get { EnsureLoaded(); return scalePartProperties; } }
 	internal static bool DisableVabAssemblySizeLimit { get { EnsureLoaded(); return disableVabAssemblySizeLimit; } }
 	internal static bool HideVabEnvironment { get { EnsureLoaded(); return hideVabEnvironment; } }
+	internal static bool ExtendFlightRenderDistance { get { EnsureLoaded(); return extendFlightRenderDistance; } }
 	internal const float HardMinSizeMeters = 0.1f;
 	internal const float HardMaxSizeMeters = 25000000f;
 	internal const float MinStepMeters = 0.01f;
@@ -92,6 +95,16 @@ internal static class ScalingSettings
 		Changed?.Invoke();
 	}
 
+	internal static void SetExtendFlightRenderDistance(bool value)
+	{
+		EnsureLoaded();
+		extendFlightRenderDistance = value;
+		PlayerPrefs.SetInt(ExtendFlightRenderDistanceKey, value ? 1 : 0);
+		PlayerPrefs.Save();
+		ScalingCameraZoom.SetExtendedRangeEnabled(value);
+		Changed?.Invoke();
+	}
+
 	private static void EnsureLoaded()
 	{
 		if (loaded) return;
@@ -119,6 +132,7 @@ internal static class ScalingSettings
 		scalePartProperties = PlayerPrefs.GetInt(ScalePartPropertiesKey, 1) != 0;
 		disableVabAssemblySizeLimit = PlayerPrefs.GetInt(DisableVabAssemblySizeLimitKey, 0) != 0;
 		hideVabEnvironment = PlayerPrefs.GetInt(HideVabEnvironmentKey, 0) != 0;
+		extendFlightRenderDistance = PlayerPrefs.GetInt(ExtendFlightRenderDistanceKey, 0) != 0;
 	}
 
 	private static void Save(string key, float value)

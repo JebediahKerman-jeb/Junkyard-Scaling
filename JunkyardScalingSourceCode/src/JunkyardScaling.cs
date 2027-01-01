@@ -34,11 +34,11 @@ using UnityEngine.SceneManagement;
 [assembly: TargetFramework(".NETStandard,Version=v2.1", FrameworkDisplayName = ".NET Standard 2.1")]
 [assembly: AssemblyCompany("Jebediah Kerman, Codex")]
 [assembly: AssemblyConfiguration("Release")]
-[assembly: AssemblyFileVersion("1.1.5.0")]
-[assembly: AssemblyInformationalVersion("1.1.5")]
+[assembly: AssemblyFileVersion("1.1.6.0")]
+[assembly: AssemblyInformationalVersion("1.1.6-dev")]
 [assembly: AssemblyProduct("Junkyard Scaling")]
 [assembly: AssemblyTitle("Junkyard Scaling")]
-[assembly: AssemblyVersion("1.1.5.0")]
+[assembly: AssemblyVersion("1.1.6.0")]
 namespace Microsoft.CodeAnalysis
 {
 	[CompilerGenerated]

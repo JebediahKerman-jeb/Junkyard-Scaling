@@ -1,6 +1,6 @@
 # Junkyard Scaling
 
-**Version 1.1.5**
+**Version 1.1.6**
 
 Junkyard Scaling is a KSP 2 Redux mod for resizing individual parts or an entire craft in the VAB. It can also scale resources, dry mass, thrust, decoupler impulse, aerodynamic lift, and other supported part properties.
 
@@ -38,9 +38,17 @@ Generated fairing shells do not consistently resize with their bases.
 
 ## Changelog
 
-### 1.1.5
+### 1.1.6
 
 - Added atmosphere-aware distant rendering, extending the camera range above the atmosphere while keeping the normal range near the surface.
 - Increased the extended rendering cap to 50,000 km.
 - Clear destroyed parts from the scaled-part camera registry so obsolete scale data does not keep the render range elevated.
 - Retained the part and assembly scaling, resources, mass, thrust, markers, and gizmo improvements from 1.1.0.
+
+### 1.1.0
+
+- Fixed the offset gizmo size on scaled parts.
+- CoM, CoP, and CoT markers now follow craft scaling, including changes made in Part mode.
+- Aerodynamic lift and control authority use area-based scaling.
+- Updated scale limits and advanced settings. The 25,000,000 m hard ceiling remains experimental.
+
