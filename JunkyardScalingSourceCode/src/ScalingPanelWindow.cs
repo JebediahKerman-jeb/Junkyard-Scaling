@@ -37,13 +37,13 @@ internal static class ScalingPanelWindow
 	private static FloatField? maxStepField;
 	private static Toggle? scalePartPropertiesToggle;
 	private static Toggle? disableVabAssemblySizeLimitToggle;
+	private static Toggle? hideVabEnvironmentToggle;
 	private static Toggle? advancedSettingsToggle;
 	private static VisualElement? advancedSettingsContent;
 	private static bool advancedSettingsOpen;
 	private static float snapMeters = 0.1f;
 	private static bool refreshing;
 	private static bool scaleSliderUserInput;
-	private static Button[] presetButtons = Array.Empty<Button>();
 
 	internal static bool IsVisible => renderer != null && renderer.enabled;
 
@@ -125,9 +125,9 @@ internal static class ScalingPanelWindow
 		maxStepField = null;
 		scalePartPropertiesToggle = null;
 		disableVabAssemblySizeLimitToggle = null;
+		hideVabEnvironmentToggle = null;
 		advancedSettingsToggle = null;
 		advancedSettingsContent = null;
-		presetButtons = Array.Empty<Button>();
 		scaleSliderUserInput = false;
 	}
 
@@ -335,33 +335,6 @@ internal static class ScalingPanelWindow
 
 		section.Add(BuildSizeStepControls());
 
-		VisualElement presets = new VisualElement();
-		presets.AddToClassList("jk-presets");
-		presets.style.flexDirection = FlexDirection.Row;
-		presets.style.justifyContent = Justify.SpaceBetween;
-		presets.style.marginTop = 11f;
-		presetButtons = new Button[4];
-		float[] values = { 0.5f, 1f, 2f, 4f };
-		string[] labels = { "½ size", "Original", "2× size", "4× size" };
-		for (int i = 0; i < values.Length; i++)
-		{
-			float preset = values[i];
-			Button button = new Button(() => ScalePreview.SetScale(preset))
-			{
-				text = labels[i],
-				name = "jk-preset-" + preset.ToString("0.##")
-			};
-			button.AddToClassList("jk-preset-button");
-			AddButtonSounds(button);
-			button.style.flexGrow = 1f;
-			if (i > 0)
-			{
-				button.style.marginLeft = 5f;
-			}
-			presetButtons[i] = button;
-			presets.Add(button);
-		}
-		section.Add(presets);
 		return section;
 	}
 
@@ -425,7 +398,7 @@ internal static class ScalingPanelWindow
 		minSizeField = AddSettingsField(advancedSettingsContent, "Minimum part size (m)", ScalingSettings.MinSizeMeters, SetMinimumSize);
 		maxSizeField = AddSettingsField(advancedSettingsContent, "Maximum part size (m)", ScalingSettings.MaxSizeMeters, SetMaximumSize);
 		maxStepField = AddSettingsField(advancedSettingsContent, "Maximum step (m)", ScalingSettings.MaxStepMeters, SetMaximumStep);
-		Label note = MakeLabel("Hard size limits: 0.1 m to 100 km", "jk-settings-note");
+		Label note = MakeLabel("Hard size limits: 0.1 m to 25,000,000 m", "jk-settings-note");
 		note.style.fontSize = 10f;
 		note.style.marginTop = 4f;
 		note.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
@@ -438,6 +411,14 @@ internal static class ScalingPanelWindow
 		buildLimitNote.style.whiteSpace = WhiteSpace.Normal;
 		buildLimitNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
 		advancedSettingsContent.Add(buildLimitNote);
+		advancedSettingsContent.Add(MakeSectionLabel("VAB PERFORMANCE"));
+		hideVabEnvironmentToggle = BuildToggleRow(advancedSettingsContent, "jk-hide-vab-environment", "Disable VAB environment rendering", ScalingSettings.HideVabEnvironment, value => ScalingSettings.SetHideVabEnvironment(value));
+		Label environmentNote = MakeLabel("Hides the hangar scenery while keeping the VAB tools and build area active.", "jk-settings-note");
+		environmentNote.style.fontSize = 10f;
+		environmentNote.style.marginTop = 2f;
+		environmentNote.style.whiteSpace = WhiteSpace.Normal;
+		environmentNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
+		advancedSettingsContent.Add(environmentNote);
 		section.Add(advancedSettingsContent);
 		return section;
 	}
@@ -521,7 +502,7 @@ internal static class ScalingPanelWindow
 		if (!ScalingSettings.SetMaxSizeMeters(value))
 		{
 			Refresh();
-			if (messageLabel != null) messageLabel.text = "Maximum must be above the minimum size and no more than 100 km.";
+			if (messageLabel != null) messageLabel.text = "Maximum must be above the minimum size and no more than 25,000,000 m.";
 		}
 	}
 
@@ -530,7 +511,7 @@ internal static class ScalingPanelWindow
 		if (!ScalingSettings.SetMaxStepMeters(value))
 		{
 			Refresh();
-			if (messageLabel != null) messageLabel.text = "Maximum step must be between 0.01 m and 500 m.";
+			if (messageLabel != null) messageLabel.text = "Maximum step must be between 0.01 m and 10,000 m.";
 		}
 		else
 		{
@@ -759,6 +740,7 @@ internal static class ScalingPanelWindow
 		maxStepField?.SetValueWithoutNotify(ScalingSettings.MaxStepMeters);
 		scalePartPropertiesToggle?.SetValueWithoutNotify(ScalingSettings.ScalePartProperties);
 		disableVabAssemblySizeLimitToggle?.SetValueWithoutNotify(ScalingSettings.DisableVabAssemblySizeLimit);
+		hideVabEnvironmentToggle?.SetValueWithoutNotify(ScalingSettings.HideVabEnvironment);
 		advancedSettingsToggle?.SetValueWithoutNotify(advancedSettingsOpen);
 		if (advancedSettingsContent != null)
 		{
@@ -771,10 +753,6 @@ internal static class ScalingPanelWindow
 		}
 		snapDownButton?.SetEnabled(hasPart);
 		snapUpButton?.SetEnabled(hasPart);
-		foreach (Button button in presetButtons)
-		{
-			button.SetEnabled(hasPart);
-		}
 	}
 
 	private static void UpdateModeButtonStyles()

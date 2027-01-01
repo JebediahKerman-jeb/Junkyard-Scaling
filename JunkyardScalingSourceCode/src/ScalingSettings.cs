@@ -7,15 +7,18 @@ internal static class ScalingSettings
 {
 	private const string MinSizeKey = "JunkyardScaling.MinSizeMeters";
 	private const string MaxSizeKey = "JunkyardScaling.MaxSizeMeters";
-	private const string MaxStepKey = "JunkyardScaling.MaxStepMeters.v2";
+	private const string MaxStepKey = "JunkyardScaling.MaxStepMeters.v3";
+	private const string PreviousMaxStepKey = "JunkyardScaling.MaxStepMeters.v2";
 	private const string ScalePartPropertiesKey = "JunkyardScaling.ScalePartProperties";
 	private const string DisableVabAssemblySizeLimitKey = "JunkyardScaling.DisableVabAssemblySizeLimit";
+	private const string HideVabEnvironmentKey = "JunkyardScaling.HideVabEnvironment";
 	private static bool loaded;
 	private static float minSizeMeters = 0.1f;
-	private static float maxSizeMeters = 50f;
-	private static float maxStepMeters = 500f;
+	private static float maxSizeMeters = 25000000f;
+	private static float maxStepMeters = 10000f;
 	private static bool scalePartProperties = true;
 	private static bool disableVabAssemblySizeLimit;
+	private static bool hideVabEnvironment;
 
 	internal static event Action? Changed;
 	internal static float MinSizeMeters { get { EnsureLoaded(); return minSizeMeters; } }
@@ -23,10 +26,11 @@ internal static class ScalingSettings
 	internal static float MaxStepMeters { get { EnsureLoaded(); return maxStepMeters; } }
 	internal static bool ScalePartProperties { get { EnsureLoaded(); return scalePartProperties; } }
 	internal static bool DisableVabAssemblySizeLimit { get { EnsureLoaded(); return disableVabAssemblySizeLimit; } }
+	internal static bool HideVabEnvironment { get { EnsureLoaded(); return hideVabEnvironment; } }
 	internal const float HardMinSizeMeters = 0.1f;
-	internal const float HardMaxSizeMeters = 100000f;
+	internal const float HardMaxSizeMeters = 25000000f;
 	internal const float MinStepMeters = 0.01f;
-	internal const float HardMaxStepMeters = 500f;
+	internal const float HardMaxStepMeters = 10000f;
 
 	internal static bool SetMinSizeMeters(float value)
 	{
@@ -77,15 +81,44 @@ internal static class ScalingSettings
 		Changed?.Invoke();
 	}
 
+	internal static void SetHideVabEnvironment(bool value)
+	{
+		EnsureLoaded();
+		hideVabEnvironment = value;
+		PlayerPrefs.SetInt(HideVabEnvironmentKey, value ? 1 : 0);
+		PlayerPrefs.Save();
+		VabEnvironmentVisibility.ApplyCurrent();
+		ScalingLog.Debug("[Junkyard Scaling] Hide VAB environment=" + value);
+		Changed?.Invoke();
+	}
+
 	private static void EnsureLoaded()
 	{
 		if (loaded) return;
 		loaded = true;
 		minSizeMeters = Mathf.Clamp(PlayerPrefs.GetFloat(MinSizeKey, 0.1f), HardMinSizeMeters, HardMaxSizeMeters);
-		maxSizeMeters = Mathf.Clamp(PlayerPrefs.GetFloat(MaxSizeKey, 50f), minSizeMeters + 0.001f, HardMaxSizeMeters);
-		maxStepMeters = Mathf.Clamp(PlayerPrefs.GetFloat(MaxStepKey, HardMaxStepMeters), MinStepMeters, HardMaxStepMeters);
+		maxSizeMeters = Mathf.Clamp(PlayerPrefs.GetFloat(MaxSizeKey, HardMaxSizeMeters), minSizeMeters + 0.001f, HardMaxSizeMeters);
+		if (PlayerPrefs.HasKey(MaxStepKey))
+		{
+			maxStepMeters = Mathf.Clamp(PlayerPrefs.GetFloat(MaxStepKey, HardMaxStepMeters), MinStepMeters, HardMaxStepMeters);
+		}
+		else if (PlayerPrefs.HasKey(PreviousMaxStepKey))
+		{
+			const float previousHardMaxStepMeters = 500f;
+			float previousValue = PlayerPrefs.GetFloat(PreviousMaxStepKey, previousHardMaxStepMeters);
+			maxStepMeters = previousValue >= previousHardMaxStepMeters - 0.001f
+				? HardMaxStepMeters
+				: Mathf.Clamp(previousValue, MinStepMeters, HardMaxStepMeters);
+			PlayerPrefs.SetFloat(MaxStepKey, maxStepMeters);
+			PlayerPrefs.Save();
+		}
+		else
+		{
+			maxStepMeters = HardMaxStepMeters;
+		}
 		scalePartProperties = PlayerPrefs.GetInt(ScalePartPropertiesKey, 1) != 0;
 		disableVabAssemblySizeLimit = PlayerPrefs.GetInt(DisableVabAssemblySizeLimitKey, 0) != 0;
+		hideVabEnvironment = PlayerPrefs.GetInt(HideVabEnvironmentKey, 0) != 0;
 	}
 
 	private static void Save(string key, float value)
