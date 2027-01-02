@@ -1,8 +1,8 @@
 # Junkyard Scaling
 
-**Version 1.1.6**
+**Version 1.2.0**
 
-Junkyard Scaling is a KSP 2 Redux mod for resizing individual parts or an entire craft in the VAB. It can also scale resources, dry mass, thrust, decoupler impulse, aerodynamic lift, and other supported part properties.
+Junkyard Scaling is a Kerbal Space Program 2 Redux mod that resizes individual parts or an entire craft in the VAB. It can also scale resources, mass, thrust, and other supported part properties.
 
 ## Requirements
 
@@ -14,23 +14,33 @@ Junkyard Scaling is a KSP 2 Redux mod for resizing individual parts or an entire
 
 1. Download and extract the release.
 2. Copy the included `JunkyardScaling` folder into the `mods` folder used by SpaceWarp.
-3. Make sure `JunkyardScaling.dll` and `swinfo.json` are inside `mods/JunkyardScaling`.
+3. Confirm `JunkyardScaling.dll` and `swinfo.json` are inside `mods/JunkyardScaling`.
 4. Start the game.
 
 ## Use
 
-- In the VAB, press **J** or select the Junkyard Scaling app bar button to open the menu.
-- With the menu open, **right-click** a part to select it for scaling. Left-click still works normally for building.
-- Choose **Part** to resize the selected part, or **Assembly** to resize the craft.
-- Use the size controls to enter a size or make step changes. Additional limits and options are under Advanced Settings.
+- In the VAB, press **J** or select the Junkyard Scaling app bar button to open the panel.
+- With the panel open, **right-click** a part to select it. Left-click remains available for normal building.
+- Choose **Part** to scale the selected part or **Assembly** to scale the craft.
+- **Scale all attached parts** scales the selected part and attached descendants together. The setting is saved between sessions.
+- Enable **Extend Flight Render Distance** under Advanced Settings for scale-aware flight zoom and distant rendering. Zoom uses the largest scaled part and is capped at 50,000 km. The extended far-clip rendering activates outside atmospheres to preserve atmosphere visuals.
 
-What if you typed **MOAR**?
+## Uninstall
+
+The flight zoom range changes dynamically as scaled parts load and is restored when the extension is disabled or the camera state resets. Redux may save an adjusted `maxDistance` in its camera tweakables, so uninstalling may not restore the original camera values automatically.
+
+If zoom remains unusually far out after uninstall:
+
+1. Close the game and remove the `JunkyardScaling` folder from SpaceWarp's `mods` directory.
+2. Open `%USERPROFILE%\AppData\LocalLow\Intercept Games\Kerbal Space Program 2\Global`.
+3. Find the camera tweakables JSON files with unusually large `maxDistance` values. Back up any file you are unsure about.
+4. Delete only the affected camera tweakables JSON files. Redux recreates their defaults the next time it starts.
+
+Do not delete the entire `Global` folder.
 
 ## Scale limits
 
-The hard part-size range is **0.1 m to 25,000,000 m**. The 25,000,000 m ceiling is experimental and has no practical use in normal play. KSP 2 and Unity can clip, cull, or struggle with parts far below that size.
-
-The flight camera can extend part rendering range up to **50,000 km** when the camera is outside an atmosphere. This limit controls camera visibility; it does not change the part-size limit.
+The configurable part-size range is **0.1 m to 25,000,000 m**. The maximum is experimental; very large parts can exceed KSP 2 or Unity rendering and physics limits.
 
 ## Known limitation
 
@@ -38,17 +48,9 @@ Generated fairing shells do not consistently resize with their bases.
 
 ## Changelog
 
-### 1.1.6
+### 1.2.0
 
-- Added atmosphere-aware distant rendering, extending the camera range above the atmosphere while keeping the normal range near the surface.
-- Increased the extended rendering cap to 50,000 km.
-- Clear destroyed parts from the scaled-part camera registry so obsolete scale data does not keep the render range elevated.
-- Retained the part and assembly scaling, resources, mass, thrust, markers, and gizmo improvements from 1.1.0.
-
-### 1.1.0
-
-- Fixed the offset gizmo size on scaled parts.
-- CoM, CoP, and CoT markers now follow craft scaling, including changes made in Part mode.
-- Aerodynamic lift and control authority use area-based scaling.
-- Updated scale limits and advanced settings. The 25,000,000 m hard ceiling remains experimental.
-
+- Added **Scale all attached parts**, with a saved on/off preference.
+- Flight zoom now follows the largest scaled part, with a 50,000 km safety limit.
+- Camera render hooks skip clip and culling work while extended rendering is disabled.
+- Added camera tweakable cleanup guidance for uninstalling.
