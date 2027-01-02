@@ -3,8 +3,8 @@
   "mod_id": "JunkyardScaling",
   "name": "Junkyard Scaling",
   "author": "Jebediah Kerman, Codex",
-  "description": "Part and craft scaling with optional experimental atmosphere-aware distant rendering.",
-  "version": "1.1.6",
+  "description": "KSP 2 Redux mod for scaling parts and crafts, with resources, part properties, and scale-aware zoom.",
+  "version": "1.2.0",
   "main_assembly": "JunkyardScaling.dll",
   "ksp2_version": {
     "min": "0.2.9",

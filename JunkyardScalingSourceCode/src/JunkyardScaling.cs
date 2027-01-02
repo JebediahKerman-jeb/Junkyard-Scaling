@@ -34,11 +34,11 @@ using UnityEngine.SceneManagement;
 [assembly: TargetFramework(".NETStandard,Version=v2.1", FrameworkDisplayName = ".NET Standard 2.1")]
 [assembly: AssemblyCompany("Jebediah Kerman, Codex")]
 [assembly: AssemblyConfiguration("Release")]
-[assembly: AssemblyFileVersion("1.1.6.0")]
-[assembly: AssemblyInformationalVersion("1.1.6-dev")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyInformationalVersion("1.2.0")]
 [assembly: AssemblyProduct("Junkyard Scaling")]
 [assembly: AssemblyTitle("Junkyard Scaling")]
-[assembly: AssemblyVersion("1.1.6.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 namespace Microsoft.CodeAnalysis
 {
 	[CompilerGenerated]
@@ -247,8 +247,8 @@ namespace JunkyardScaling
 					}
 				}
 			}
-			framesToWait = 2;
-			attemptsRemaining = 8;
+			framesToWait = 8;
+			attemptsRemaining = 12;
 			ScalingLog.Debug("[Junkyard Scaling] Queued delayed attachment restore serializedParts=" + (__1?.Count ?? 0) + " references=" + PendingParts.Count);
 		}
 
@@ -269,8 +269,13 @@ namespace JunkyardScaling
 			bool unresolved = false;
 			foreach (ObjectAssemblyPart part in PendingParts)
 			{
-				if (part == null || part.PartTransform == null || !part.TryGetModule<Module_JunkyardScale>(out var module) || module == null)
+				if (part == null)
 				{
+					continue;
+				}
+				if (part.PartTransform == null || !part.IsFinalized || !part.TryGetModule<Module_JunkyardScale>(out var module) || module == null)
+				{
+					unresolved = true;
 					continue;
 				}
 				Data_JunkyardScale data = module.ScaleData;
@@ -279,7 +284,7 @@ namespace JunkyardScaling
 					try
 					{
 						data.UpgradeVisualScale();
-						if (ScaleRules.IsValid(data.Scale))
+						if (ScaleRules.IsValid(data.Scale) && Module_JunkyardScale.NeedsGeometryRestore(data))
 						{
 							ScaleHierarchy.ApplyParentHierarchy(part);
 							ScaleHierarchy.ApplyLocalScale(part);
@@ -299,6 +304,7 @@ namespace JunkyardScaling
 						continue;
 					}
 				}
+				ScaleHierarchy.ApplyDescendantLocalScales(part);
 				if (!data.HasSavedAttachmentOffset)
 				{
 					continue;
@@ -335,9 +341,10 @@ namespace JunkyardScaling
 					ScalingLog.Debug("[Junkyard Scaling] Restored delayed attachment offset part=" + part.PartName + " parent=" + parent.PartName + " node=" + data.SavedAttachmentOffsetUsesNode + " saved=" + data.SavedAttachmentOffset + " before=" + currentPosition + " correction=" + correction);
 				}
 			}
-			if (unresolved && attemptsRemaining > 0)
+			if (attemptsRemaining > 0)
 			{
 				attemptsRemaining--;
+				framesToWait = 8;
 				return;
 			}
 			ScalingLog.Debug("[Junkyard Scaling] Completed delayed attachment restore checked=" + checkedCount + " corrected=" + correctedCount + " visuals=" + visualScaleRestored + " unresolved=" + unresolved);
@@ -1049,6 +1056,47 @@ namespace JunkyardScaling
 			return type == typeof(float) || type == typeof(double) || type == typeof(int) || type == typeof(long) || type == typeof(short);
 		}
 	}
+	internal static class AerodynamicScaleCache
+	{
+		private sealed class State
+		{
+			internal float AreaMultiplier = 1f;
+		}
+
+		private static readonly ConditionalWeakTable<Component, State> States = new ConditionalWeakTable<Component, State>();
+
+		internal static bool TryGetAreaMultiplier(Component surface, out float multiplier)
+		{
+			multiplier = 1f;
+			if (surface == null) return false;
+			if (States.TryGetValue(surface, out State cached))
+			{
+				multiplier = cached.AreaMultiplier;
+				return true;
+			}
+
+			Module_JunkyardScale? scaleModule = surface.GetComponent<Module_JunkyardScale>();
+			if (scaleModule == null)
+			{
+				if (surface is Module_LiftingSurface liftingSurface && liftingSurface.part != null)
+					scaleModule = liftingSurface.part.GetModule<Module_JunkyardScale>();
+				else if (surface is Module_ControlSurface controlSurface && controlSurface.part != null)
+					scaleModule = controlSurface.part.GetModule<Module_JunkyardScale>();
+			}
+			if (scaleModule == null) return false;
+
+			Data_JunkyardScale data = scaleModule.ScaleData;
+			float scale = data != null && data.GetScalePartProperties() && ScaleRules.IsValid(data.Scale) ? data.Scale : 1f;
+			State state = new State
+			{
+				AreaMultiplier = Math.Abs(scale - 1f) > 0.001f ? (float)new ScaleRules(scale).Area : 1f
+			};
+			States.Add(surface, state);
+			multiplier = state.AreaMultiplier;
+			return true;
+		}
+	}
+
 	[HarmonyPatch(typeof(Module_LiftingSurface), "CalculateLiftDragForces")]
 	internal static class ScaleAerodynamicLiftPatch
 	{
@@ -1056,14 +1104,8 @@ namespace JunkyardScaling
 		{
 			try
 			{
-				Module_JunkyardScale? scaleModule = __instance.GetComponent<Module_JunkyardScale>();
-				if (scaleModule == null && __instance.part != null)
-					scaleModule = __instance.part.GetModule<Module_JunkyardScale>();
-				if (scaleModule == null || !scaleModule.ScaleData.GetScalePartProperties()) return;
-				float scale = scaleModule.ScaleData.Scale;
-				if (!ScaleRules.IsValid(scale) || Math.Abs(scale - 1f) <= 0.001f) return;
+				if (!AerodynamicScaleCache.TryGetAreaMultiplier(__instance, out float areaMultiplier) || Math.Abs(areaMultiplier - 1f) <= 0.001f) return;
 				// Aerodynamic force follows lifting area (length squared), not part volume.
-				double areaMultiplier = new ScaleRules(scale).Area;
 				__5.RelativeForce = __5.RelativeForce * areaMultiplier;
 			}
 			catch (Exception exception)
@@ -1079,15 +1121,10 @@ namespace JunkyardScaling
 		{
 			try
 			{
-				Module_JunkyardScale? scaleModule = __instance.GetComponent<Module_JunkyardScale>();
-				if (scaleModule == null && __instance.part != null)
-					scaleModule = __instance.part.GetModule<Module_JunkyardScale>();
-				if (scaleModule == null || !scaleModule.ScaleData.GetScalePartProperties()) return;
-				float scale = scaleModule.ScaleData.Scale;
-				if (!ScaleRules.IsValid(scale) || Math.Abs(scale - 1f) <= 0.001f) return;
+				if (!AerodynamicScaleCache.TryGetAreaMultiplier(__instance, out float areaMultiplier) || Math.Abs(areaMultiplier - 1f) <= 0.001f) return;
 				// Redux's control-authority query uses cached CtrlSurfaceArea. Scale its
 				// returned aerodynamic force by the same area factor as the live force path.
-				__result *= (float)new ScaleRules(scale).Area;
+				__result *= areaMultiplier;
 			}
 			catch (Exception exception)
 			{
@@ -1376,6 +1413,8 @@ namespace JunkyardScaling
 
 			internal bool ResourcesApplied;
 
+			internal bool UnitScaleConfirmed;
+
 			internal readonly HashSet<string> ResourceStoredUnitsRestored = new HashSet<string>(StringComparer.Ordinal);
 
 			internal readonly HashSet<string> ResourceCapacityFailures = new HashSet<string>(StringComparer.Ordinal);
@@ -1383,6 +1422,14 @@ namespace JunkyardScaling
 			internal bool NodeDefinitionsApplied;
 
 			internal float ViewEngineScale = float.NaN;
+		}
+
+		private sealed class JointStructuralInfo
+		{
+			internal double BaselineForce;
+			internal double BaselineTorque;
+			internal double Scale = 1.0;
+			internal bool IsWheel;
 		}
 
 		private sealed class FlightThrottleParticleScale
@@ -1428,6 +1475,8 @@ namespace JunkyardScaling
 		private static readonly Dictionary<Guid, Snapshot> Launches = new Dictionary<Guid, Snapshot>();
 
 		private static readonly ConditionalWeakTable<PartComponent, Applied> Restored = new ConditionalWeakTable<PartComponent, Applied>();
+
+		private static readonly ConditionalWeakTable<PartComponent, JointStructuralInfo> JointStructuralInfoCache = new ConditionalWeakTable<PartComponent, JointStructuralInfo>();
 
 		private static readonly ConditionalWeakTable<Module_Engine, Applied> ViewEngineRestored = new ConditionalWeakTable<Module_Engine, Applied>();
 
@@ -1515,6 +1564,11 @@ namespace JunkyardScaling
 		internal static void Forget(Guid id)
 		{
 			if (id != Guid.Empty) Launches.Remove(id);
+		}
+
+		internal static void InvalidateJointStructuralInfo(PartComponent? part)
+		{
+			if (part != null) JointStructuralInfoCache.Remove(part);
 		}
 
 		internal static void ClearTransientState()
@@ -1932,10 +1986,37 @@ namespace JunkyardScaling
 		{
 			scale = 1f;
 			Guid partId = part.GlobalId.Guid;
-			bool hasLivePartState = part.TryGetModule(typeof(PartComponentModule_JunkyardScale), out var scaleModule) &&
+			Data_JunkyardScale? liveData = null;
+			if (part.TryGetModule(typeof(PartComponentModule_JunkyardScale), out var scaleModule) &&
 				scaleModule?.DataModules != null &&
 				scaleModule.DataModules.TryGetValue(typeof(Data_JunkyardScale), out var liveDataValue) &&
-				liveDataValue is Data_JunkyardScale;
+				liveDataValue is Data_JunkyardScale typedLiveData)
+			{
+				liveData = typedLiveData;
+			}
+			bool hasLivePartState = liveData != null;
+			if (liveData != null && Math.Abs(liveData.Scale - 1f) <= 0.001f)
+			{
+				// A live 1x module is authoritative. Skip the expensive resource, mass,
+				// engine and module-field restore path for ordinary unscaled parts.
+				// Also clear any stale per-GUID state left by an earlier vessel.
+				Applied unscaledApplied = GetAppliedState(part);
+				if (!unscaledApplied.UnitScaleConfirmed)
+				{
+					Launches.Remove(partId);
+					ScalingCameraZoom.RemovePartScale(partId);
+					FlightScalePersistence.Remember(partId, liveData);
+					FlightScalePersistence.Flush();
+					unscaledApplied.UnitScaleConfirmed = true;
+				}
+				unscaledApplied.StructuralApplied = true;
+				unscaledApplied.EngineApplied = true;
+				unscaledApplied.SolarPanelApplied = true;
+				unscaledApplied.MassApplied = true;
+				unscaledApplied.ResourcesApplied = true;
+				scale = 1f;
+				return true;
+			}
 			bool loadedPersistentState = !hasLivePartState && !Launches.ContainsKey(partId);
 			if (!TryGetSnapshot(part, out Snapshot value)) return false;
 			// The part-component module travels with this particular craft save and is the
@@ -2273,18 +2354,51 @@ namespace JunkyardScaling
 
 		private static void GetJointStructuralValues(PartComponent part, out double baselineForce, out double baselineTorque, out double scale, out bool isWheel)
 		{
-			baselineForce = part.BreakingForce;
-			baselineTorque = part.BreakingTorque;
-			scale = 1.0;
-			isWheel = false;
-			if (!TryGetSnapshot(part, out Snapshot snapshot)) return;
-			if (snapshot.ScalePartProperties && ScaleRules.IsValid(snapshot.Scale)) scale = snapshot.Scale;
-			isWheel = ModuleFieldScaling.HasWheelModule(snapshot.Properties) || ModuleFieldScaling.HasWheelModule(part.PartData?.serializedPartModules);
-			if (snapshot.Properties.StructuralBaselineVersion >= 1)
+			JointStructuralInfo info = JointStructuralInfoCache.GetValue(part, static key => CreateJointStructuralInfo(key));
+			baselineForce = info.BaselineForce;
+			baselineTorque = info.BaselineTorque;
+			scale = info.Scale;
+			isWheel = info.IsWheel;
+		}
+
+		private static JointStructuralInfo CreateJointStructuralInfo(PartComponent part)
+		{
+			JointStructuralInfo info = new JointStructuralInfo
 			{
-				baselineForce = snapshot.Properties.BreakingForceBaseline;
-				baselineTorque = snapshot.Properties.BreakingTorqueBaseline;
+				BaselineForce = part.BreakingForce,
+				BaselineTorque = part.BreakingTorque
+			};
+
+			if (part.TryGetModule(typeof(PartComponentModule_JunkyardScale), out var foundModule) &&
+				foundModule?.DataModules != null &&
+				foundModule.DataModules.TryGetValue(typeof(Data_JunkyardScale), out var dataValue) &&
+				dataValue is Data_JunkyardScale liveData && ScaleRules.IsValid(liveData.Scale))
+			{
+				if (liveData.GetScalePartProperties()) info.Scale = liveData.Scale;
+				info.IsWheel = ModuleFieldScaling.HasWheelModule(liveData) ||
+					ModuleFieldScaling.HasWheelModule(part.PartData?.serializedPartModules);
+				if (liveData.StructuralBaselineVersion >= 1)
+				{
+					info.BaselineForce = liveData.BreakingForceBaseline;
+					info.BaselineTorque = liveData.BreakingTorqueBaseline;
+				}
+				return info;
 			}
+
+			// Older saves may only have the transient/persistent snapshot. Resolve it once;
+			// the joint callback can run repeatedly during flight physics.
+			if (TryGetSnapshot(part, out Snapshot snapshot))
+			{
+				if (snapshot.ScalePartProperties && ScaleRules.IsValid(snapshot.Scale)) info.Scale = snapshot.Scale;
+				info.IsWheel = ModuleFieldScaling.HasWheelModule(snapshot.Properties) ||
+					ModuleFieldScaling.HasWheelModule(part.PartData?.serializedPartModules);
+				if (snapshot.Properties.StructuralBaselineVersion >= 1)
+				{
+					info.BaselineForce = snapshot.Properties.BreakingForceBaseline;
+					info.BaselineTorque = snapshot.Properties.BreakingTorqueBaseline;
+				}
+			}
+			return info;
 		}
 
 		private static double GetJointStrengthMultiplier(double baselineLimit, double currentLimit, double scale, double exponent, double toleranceMultiplier)
@@ -2433,8 +2547,11 @@ namespace JunkyardScaling
 						flightVisualScale = modelTransform.gameObject.AddComponent<FlightVisualScale>();
 					}
 					flightVisualScale.Apply(scale);
-					FlightScaleBridge.TryApplyViewEngine(view, part);
-					FlightScaleBridge.TryApplyViewModuleProperties(view, part);
+					if (Math.Abs(scale - 1f) > 0.001f)
+					{
+						FlightScaleBridge.TryApplyViewEngine(view, part);
+						FlightScaleBridge.TryApplyViewModuleProperties(view, part);
+					}
 					return true;
 				}
 			}
@@ -2517,6 +2634,8 @@ namespace JunkyardScaling
 
 		private int attemptsRemaining;
 
+		private int framesUntilRetry;
+
 		internal static void Ensure(PartBehavior view, PartComponent? part)
 		{
 			if (view == null || part == null) return;
@@ -2527,6 +2646,7 @@ namespace JunkyardScaling
 				retry.view = view;
 				retry.part = part;
 				retry.attemptsRemaining = 600;
+				retry.framesUntilRetry = 0;
 			}
 		}
 
@@ -2544,6 +2664,10 @@ namespace JunkyardScaling
 				UnityEngine.Object.Destroy(this);
 				return;
 			}
+			// Startup dependencies usually settle within a few frames. Retry at 6 Hz
+			// instead of rebuilding restore state every rendered frame for up to 10 s.
+			if (framesUntilRetry-- > 0) return;
+			framesUntilRetry = 9;
 			if (attemptsRemaining-- <= 0)
 			{
 				if (!FlightScaleBridge.AreFlightResourcesApplied(part))
@@ -2573,6 +2697,10 @@ namespace JunkyardScaling
 		{
 			bool firstApply = !captured;
 			bool targetChanged = firstApply || Math.Abs(targetScale - scale) > 0.0001f;
+			float previousScale = targetScale;
+			bool hierarchyScaleChanged = firstApply
+				? Math.Abs(scale - 1f) > 0.0001f
+				: Math.Abs(previousScale - scale) > 0.0001f;
 			if (firstApply)
 			{
 				original = transform.localScale;
@@ -2580,19 +2708,28 @@ namespace JunkyardScaling
 			}
 			targetScale = scale;
 			RefreshHierarchyScale();
-			PartLightRangeScale.Apply(transform, targetScale);
+			if (Math.Abs(targetScale - 1f) > 0.0001f || Math.Abs(previousScale - 1f) > 0.0001f)
+			{
+				PartLightRangeScale.Apply(transform, targetScale);
+			}
 			if (targetChanged)
 			{
+				if (hierarchyScaleChanged) RefreshDescendantScales(transform);
 				ScalingLog.Debug("[Junkyard Scaling] Applied flight visual target=" + targetScale + " inherited=" + GetInheritedScale() + " local=" + transform.localScale);
 			}
 		}
 
-		private void LateUpdate()
+		private static void RefreshDescendantScales(Transform parent)
 		{
-			if (captured)
+			for (int i = 0; i < parent.childCount; i++)
 			{
-				RefreshHierarchyScale();
-				PartLightRangeScale.Apply(transform, targetScale);
+				Transform child = parent.GetChild(i);
+				FlightVisualScale childScale = child.GetComponent<FlightVisualScale>();
+				if (childScale != null && childScale.captured)
+				{
+					childScale.RefreshHierarchyScale();
+				}
+				RefreshDescendantScales(child);
 			}
 		}
 
@@ -2667,6 +2804,7 @@ namespace JunkyardScaling
 		internal static void Apply(Transform root, float scale)
 		{
 			if (root == null || !ScaleRules.IsValid(scale)) return;
+			if (Math.Abs(scale - 1f) < 0.001f && !States.TryGetValue(root, out _)) return;
 			State state = States.GetValue(root, static key => new State(key));
 			if (state.Lights.Length == 0 || (!float.IsNaN(state.AppliedScale) && Math.Abs(state.AppliedScale - scale) < 0.001f)) return;
 			for (int i = 0; i < state.Lights.Length; i++)
@@ -2786,29 +2924,6 @@ namespace JunkyardScaling
 					root.localScale = Vector3.one * value;
 					PartLightRangeScale.Apply(root, value);
 				}
-			}
-		}
-
-		private void LateUpdate()
-		{
-			if (root == null || Part == null)
-			{
-				return;
-			}
-			Module_JunkyardScale module = null;
-			if (!Part.TryGetModule<Module_JunkyardScale>(out module) || module == null)
-			{
-				Transform partTransform = Part.PartTransform;
-				module = ((partTransform != null) ? partTransform.GetComponent<Module_JunkyardScale>() : null);
-				if ((object)module == null)
-				{
-					module = root.GetComponent<Module_JunkyardScale>();
-				}
-			}
-			if (!(module == null))
-			{
-				ApplyPartScale(module);
-				ScaleHierarchy.ApplyDescendantLocalScales(Part);
 			}
 		}
 
@@ -2994,6 +3109,13 @@ namespace JunkyardScaling
 		public void SetScale(double scale, ObjectAssemblyPart? target = null)
 		{
 			SetScale(scale, target, updateVisualScale: true);
+		}
+
+		internal static bool NeedsGeometryRestore(Data_JunkyardScale scaleData)
+		{
+			return Math.Abs(scaleData.Scale - 1f) > 0.001f ||
+				Math.Abs(scaleData.GetVisualScale() - 1f) > 0.001f ||
+				(ScaleRules.IsValid(scaleData.DetachedWorldScale) && Math.Abs(scaleData.DetachedWorldScale - 1f) > 0.001f);
 		}
 
 		private void SetScale(double scale, ObjectAssemblyPart? target, bool updateVisualScale)
@@ -3764,9 +3886,14 @@ namespace JunkyardScaling
 			{
 				return;
 			}
+			ScaleData.UpgradeVisualScale();
+			if (!NeedsGeometryRestore(ScaleData))
+			{
+				visualApplied = true;
+				return;
+			}
 			if (OABPart is ObjectAssemblyPart { Nodes: not null } objectAssemblyPart)
 			{
-				ScaleData.UpgradeVisualScale();
 				if (physicalBaseline == null)
 				{
 					PartData partData = gameObject.GetComponent<CorePartData>()?.Core?.data;
@@ -3831,6 +3958,11 @@ namespace JunkyardScaling
 			{
 				return;
 			}
+			if (Math.Abs(data_JunkyardScale.Scale - 1f) <= 0.001f)
+			{
+				return;
+			}
+			FlightScaleBridge.InvalidateJointStructuralInfo(Part);
 			if (Part != null)
 			{
 				double sizeMeters = data_JunkyardScale.BaseDimensionVersion >= 1 && data_JunkyardScale.BaseDimensionMeters > 0f
@@ -4192,7 +4324,43 @@ namespace JunkyardScaling
 
 		internal static void ApplyDescendantLocalScales(ObjectAssemblyPart part)
 		{
-			ApplyDescendantLocalScales(part, new HashSet<ObjectAssemblyPart>());
+			HashSet<ObjectAssemblyPart> visited = new HashSet<ObjectAssemblyPart> { part };
+			ApplyDescendantLocalScales(part, visited);
+			if (part.PartTransform == null || part.Assembly?.Parts == null) return;
+
+			List<(ObjectAssemblyPart Part, int Depth)> descendants = new List<(ObjectAssemblyPart, int)>();
+			foreach (IObjectAssemblyPart item in part.Assembly.Parts)
+			{
+				if (item is not ObjectAssemblyPart child || child.PartTransform == null || visited.Contains(child)) continue;
+				int logicalDepth = GetLogicalDescendantDepth(child, part);
+				int transformDepth = GetTransformDescendantDepth(child.PartTransform, part.PartTransform);
+				int depth = Math.Max(logicalDepth, transformDepth);
+				if (depth > 0) descendants.Add((child, depth));
+			}
+			descendants.Sort((left, right) => left.Depth.CompareTo(right.Depth));
+			foreach ((ObjectAssemblyPart child, int _) in descendants)
+			{
+				if (!visited.Add(child)) continue;
+				ApplyLocalScale(child);
+				ApplyDescendantLocalScales(child, visited);
+			}
+		}
+
+		private static int GetLogicalDescendantDepth(ObjectAssemblyPart candidate, ObjectAssemblyPart ancestor)
+		{
+			IObjectAssemblyPart? parent = candidate.ParentPart;
+			for (int depth = 1; depth <= 128 && parent is ObjectAssemblyPart parentPart; depth++, parent = parentPart.ParentPart)
+			{
+				if (ReferenceEquals(parentPart, ancestor)) return depth;
+			}
+			return -1;
+		}
+
+		private static int GetTransformDescendantDepth(Transform candidate, Transform ancestor)
+		{
+			int depth = 0;
+			for (Transform? current = candidate; current != null && current != ancestor; current = current.parent) depth++;
+			return candidate.IsChildOf(ancestor) ? depth : -1;
 		}
 
 		private static void ApplyDescendantLocalScales(ObjectAssemblyPart part, HashSet<ObjectAssemblyPart> visited)
@@ -4614,6 +4782,16 @@ namespace JunkyardScaling
 			}
 		}
 
+		internal static void SetAttachedPartScaling(bool enabled)
+		{
+			if (ScalingSettings.ScaleAttachedParts == enabled) return;
+			ScalingSettings.SetScaleAttachedParts(enabled);
+			if (!assemblyMode && selectedPart != null)
+				Select(selectedPart, forceRefresh: true);
+			else
+				StateChanged?.Invoke();
+		}
+
 		internal static void Select(IObjectAssemblyPart selected, bool forceRefresh = false)
 		{
 			if (selected == null || (!forceRefresh && ReferenceEquals(selected, selectedPart)) || selected is ObjectAssemblyPart { IsFinalized: false })
@@ -4733,6 +4911,12 @@ namespace JunkyardScaling
 			if (!assemblyMode)
 			{
 				parts.Add(selected);
+				if (!ScalingSettings.ScaleAttachedParts) return parts;
+				foreach (ObjectAssemblyPart candidate in GetCurrentAssemblyParts(selected))
+				{
+					if (!ReferenceEquals(candidate, selected) && IsAttachmentDescendant(candidate, selected))
+						parts.Add(candidate);
+				}
 				return parts;
 			}
 			IReadOnlyList<IObjectAssemblyPart>? allParts = GameManager.Instance?.Game?.OAB?.Current?.ActivePartTracker?.PartsMasterList;
@@ -4761,6 +4945,19 @@ namespace JunkyardScaling
 				parts.Add(selected);
 			}
 			return parts;
+		}
+
+		private static bool IsAttachmentDescendant(ObjectAssemblyPart candidate, ObjectAssemblyPart ancestor)
+		{
+			if (candidate.PartTransform != null && ancestor.PartTransform != null && candidate.PartTransform.IsChildOf(ancestor.PartTransform))
+				return true;
+
+			IObjectAssemblyPart? parent = candidate.ParentPart;
+			for (int depth = 0; depth < 128 && parent is ObjectAssemblyPart parentPart; depth++, parent = parentPart.ParentPart)
+			{
+				if (ReferenceEquals(parentPart, ancestor)) return true;
+			}
+			return false;
 		}
 
 		private static void RefreshCameraScaleRangeFromAssembly(ObjectAssemblyPart selected)
@@ -5595,6 +5792,7 @@ namespace JunkyardScaling
 		}
 	}
 }
+
 
 
 

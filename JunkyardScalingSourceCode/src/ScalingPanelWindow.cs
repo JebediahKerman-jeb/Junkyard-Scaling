@@ -36,6 +36,7 @@ internal static class ScalingPanelWindow
 	private static FloatField? maxSizeField;
 	private static FloatField? maxStepField;
 	private static Toggle? scalePartPropertiesToggle;
+	private static Toggle? scaleAttachedPartsToggle;
 	private static Toggle? disableVabAssemblySizeLimitToggle;
 	private static Toggle? hideVabEnvironmentToggle;
 	private static Toggle? extendFlightRenderDistanceToggle;
@@ -125,6 +126,7 @@ internal static class ScalingPanelWindow
 		maxSizeField = null;
 		maxStepField = null;
 		scalePartPropertiesToggle = null;
+		scaleAttachedPartsToggle = null;
 		disableVabAssemblySizeLimitToggle = null;
 		hideVabEnvironmentToggle = null;
 		extendFlightRenderDistanceToggle = null;
@@ -387,6 +389,13 @@ internal static class ScalingPanelWindow
 		propertyNote.style.whiteSpace = WhiteSpace.Normal;
 		propertyNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
 		section.Add(propertyNote);
+		scaleAttachedPartsToggle = BuildToggleRow(section, "jk-scale-attached-parts", "Scale all attached parts", ScalingSettings.ScaleAttachedParts, ScalePreview.SetAttachedPartScaling);
+		Label attachedPartsNote = MakeLabel("Scales the selected part and its attached descendants together.", "jk-settings-note");
+		attachedPartsNote.style.fontSize = 10f;
+		attachedPartsNote.style.marginTop = 2f;
+		attachedPartsNote.style.whiteSpace = WhiteSpace.Normal;
+		attachedPartsNote.style.color = new Color(0.68f, 0.72f, 0.80f, 1f);
+		section.Add(attachedPartsNote);
 
 		advancedSettingsToggle = BuildToggleRow(section, "jk-advanced-settings-toggle", "Advanced Settings", advancedSettingsOpen, SetAdvancedSettingsOpen);
 		advancedSettingsContent = new VisualElement { name = "jk-advanced-settings-content" };
@@ -709,7 +718,10 @@ internal static class ScalingPanelWindow
 		{
 			scopeStatusLabel.text = ScalePreview.AssemblyMode
 				? ScalePreview.TargetPartCount + " parts scale together; each observes the size limits"
-				: "Only the selected part";
+				: !hasPart ? "Select a part to set its scaling scope"
+				: ScalingSettings.ScaleAttachedParts
+					? ScalePreview.TargetPartCount + " parts in the selected attachment branch"
+					: "Only the selected part";
 		}
 		UpdateModeButtonStyles();
 		if (scaleReadoutLabel != null)
@@ -749,6 +761,7 @@ internal static class ScalingPanelWindow
 		maxSizeField?.SetValueWithoutNotify(ScalingSettings.MaxSizeMeters);
 		maxStepField?.SetValueWithoutNotify(ScalingSettings.MaxStepMeters);
 		scalePartPropertiesToggle?.SetValueWithoutNotify(ScalingSettings.ScalePartProperties);
+		scaleAttachedPartsToggle?.SetValueWithoutNotify(ScalingSettings.ScaleAttachedParts);
 		disableVabAssemblySizeLimitToggle?.SetValueWithoutNotify(ScalingSettings.DisableVabAssemblySizeLimit);
 		hideVabEnvironmentToggle?.SetValueWithoutNotify(ScalingSettings.HideVabEnvironment);
 		extendFlightRenderDistanceToggle?.SetValueWithoutNotify(ScalingSettings.ExtendFlightRenderDistance);

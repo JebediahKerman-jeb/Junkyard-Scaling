@@ -10,6 +10,7 @@ internal static class ScalingSettings
 	private const string MaxStepKey = "JunkyardScaling.MaxStepMeters.v3";
 	private const string PreviousMaxStepKey = "JunkyardScaling.MaxStepMeters.v2";
 	private const string ScalePartPropertiesKey = "JunkyardScaling.ScalePartProperties";
+	private const string ScaleAttachedPartsKey = "JunkyardScaling.ScaleAttachedParts";
 	private const string DisableVabAssemblySizeLimitKey = "JunkyardScaling.DisableVabAssemblySizeLimit";
 	private const string HideVabEnvironmentKey = "JunkyardScaling.HideVabEnvironment";
 	private const string ExtendFlightRenderDistanceKey = "JunkyardScaling.ExtendFlightRenderDistance";
@@ -18,6 +19,7 @@ internal static class ScalingSettings
 	private static float maxSizeMeters = 25000000f;
 	private static float maxStepMeters = 10000f;
 	private static bool scalePartProperties = true;
+	private static bool scaleAttachedParts;
 	private static bool disableVabAssemblySizeLimit;
 	private static bool hideVabEnvironment;
 	private static bool extendFlightRenderDistance;
@@ -27,6 +29,7 @@ internal static class ScalingSettings
 	internal static float MaxSizeMeters { get { EnsureLoaded(); return maxSizeMeters; } }
 	internal static float MaxStepMeters { get { EnsureLoaded(); return maxStepMeters; } }
 	internal static bool ScalePartProperties { get { EnsureLoaded(); return scalePartProperties; } }
+	internal static bool ScaleAttachedParts { get { EnsureLoaded(); return scaleAttachedParts; } }
 	internal static bool DisableVabAssemblySizeLimit { get { EnsureLoaded(); return disableVabAssemblySizeLimit; } }
 	internal static bool HideVabEnvironment { get { EnsureLoaded(); return hideVabEnvironment; } }
 	internal static bool ExtendFlightRenderDistance { get { EnsureLoaded(); return extendFlightRenderDistance; } }
@@ -70,6 +73,15 @@ internal static class ScalingSettings
 		EnsureLoaded();
 		scalePartProperties = value;
 		PlayerPrefs.SetInt(ScalePartPropertiesKey, value ? 1 : 0);
+		PlayerPrefs.Save();
+		Changed?.Invoke();
+	}
+
+	internal static void SetScaleAttachedParts(bool value)
+	{
+		EnsureLoaded();
+		scaleAttachedParts = value;
+		PlayerPrefs.SetInt(ScaleAttachedPartsKey, value ? 1 : 0);
 		PlayerPrefs.Save();
 		Changed?.Invoke();
 	}
@@ -130,6 +142,7 @@ internal static class ScalingSettings
 			maxStepMeters = HardMaxStepMeters;
 		}
 		scalePartProperties = PlayerPrefs.GetInt(ScalePartPropertiesKey, 1) != 0;
+		scaleAttachedParts = PlayerPrefs.GetInt(ScaleAttachedPartsKey, 0) != 0;
 		disableVabAssemblySizeLimit = PlayerPrefs.GetInt(DisableVabAssemblySizeLimitKey, 0) != 0;
 		hideVabEnvironment = PlayerPrefs.GetInt(HideVabEnvironmentKey, 0) != 0;
 		extendFlightRenderDistance = PlayerPrefs.GetInt(ExtendFlightRenderDistanceKey, 0) != 0;

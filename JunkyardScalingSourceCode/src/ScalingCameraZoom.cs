@@ -19,6 +19,8 @@ internal static class ScalingCameraZoom
 	private const float MaxDistanceMultiplier = 30f;
 	// Extended range is enabled only above the atmosphere; keep the distant-view cap at 50,000 km.
 	private const double MaxFarClipMeters = 50000000.0;
+	// Bound saved Redux zoom tweakables even when a part is scaled to the hard size limit.
+	private const double MaxCameraZoomDistanceMeters = 50000000.0;
 	private static readonly Dictionary<Guid, PartScaleInfo> PartScales = new Dictionary<Guid, PartScaleInfo>();
 	private static ConditionalWeakTable<Camera, CameraFarClipState> CameraFarClipStates = new ConditionalWeakTable<Camera, CameraFarClipState>();
 	private static ConditionalWeakTable<CameraTweakables, CameraTweakableState> CameraTweakableStates = new ConditionalWeakTable<CameraTweakables, CameraTweakableState>();
@@ -99,7 +101,13 @@ internal static class ScalingCameraZoom
 
 	internal static void SetExtendedRangeEnabled(bool enabled)
 	{
-		if (!enabled) extendedRangeAllowed = false;
+		if (!enabled)
+		{
+			extendedRangeAllowed = false;
+			ReapplyTrackedCameraSettings();
+			RestoreTrackedCameraClipState();
+			return;
+		}
 		ReapplyTrackedCameraSettings();
 	}
 
@@ -163,9 +171,19 @@ internal static class ScalingCameraZoom
 		RefreshCameraTweakableBaseline(tweakables, state);
 		baseFlightMaxDistance = (float)state.BaseMaxDistance;
 		RecalculateFlightDistance();
-		double targetMaxDistance = ScalingSettings.ExtendFlightRenderDistance && extendedRangeAllowed
-			? Math.Max(state.BaseMaxDistance, state.BaseMaxDistance * DistanceMultiplier)
-			: state.BaseMaxDistance;
+		// The experimental option gates zoom. The separate far-clip expansion remains
+		// atmosphere-gated so larger camera range does not consume the atmosphere.
+		double targetMaxDistance = state.BaseMaxDistance;
+		if (ScalingSettings.ExtendFlightRenderDistance)
+		{
+			// maxScale and largestScaledPartSizeMeters are maintained as scaled-part data
+			// loads/changes; this adds no per-frame vessel scan. Use the uncapped scale
+			// ratio for zoom, then bound the persisted tweakable at 50,000 km.
+			double scaleBasedDistance = state.BaseMaxDistance * Math.Max(1.0, maxScale);
+			double sizeBasedDistance = largestScaledPartSizeMeters * 4.0;
+			double requestedDistance = Math.Max(state.BaseMaxDistance, Math.Max(scaleBasedDistance, sizeBasedDistance));
+			targetMaxDistance = Math.Max(state.BaseMaxDistance, Math.Min(MaxCameraZoomDistanceMeters, requestedDistance));
+		}
 		tweakables.maxDistance = targetMaxDistance;
 		state.LastAppliedMaxDistance = targetMaxDistance;
 	}
@@ -205,6 +223,27 @@ internal static class ScalingCameraZoom
 		}
 	}
 
+	private static void RestoreTrackedCameraClipState()
+	{
+		for (int i = TrackedCameras.Count - 1; i >= 0; i--)
+		{
+			if (!TrackedCameras[i].TryGetTarget(out Camera camera) || camera == null)
+			{
+				TrackedCameras.RemoveAt(i);
+				continue;
+			}
+			if (!CameraFarClipStates.TryGetValue(camera, out CameraFarClipState state)) continue;
+			RefreshCameraBaseline(camera, state);
+			if (!Mathf.Approximately(camera.farClipPlane, state.BaseFarClipPlane))
+				camera.farClipPlane = state.BaseFarClipPlane;
+			float[] currentLayerCullDistances = camera.layerCullDistances ?? Array.Empty<float>();
+			if (!ArraysMatch(currentLayerCullDistances, state.BaseLayerCullDistances))
+				camera.layerCullDistances = (float[])state.BaseLayerCullDistances.Clone();
+			state.LastAppliedFarClipPlane = state.BaseFarClipPlane;
+			state.LastAppliedLayerCullDistances = (float[])state.BaseLayerCullDistances.Clone();
+		}
+	}
+
 	private static void RefreshCameraTweakableBaseline(CameraTweakables tweakables, CameraTweakableState state)
 	{
 		double currentMaxDistance = tweakables.maxDistance;
@@ -215,6 +254,7 @@ internal static class ScalingCameraZoom
 
 	internal static void ExtendPhysicsRenderDistance(Camera camera)
 	{
+		if (!ScalingSettings.ExtendFlightRenderDistance) return;
 		ApplyFarClipDistance(camera, RequiredFarClipPlane);
 	}
 
@@ -228,19 +268,9 @@ internal static class ScalingCameraZoom
 		}
 	}
 
-	internal static void ExtendActivePhysicsRenderCameras(UniverseCameraManager manager)
-	{
-		var renderView = manager.CurrentCameraRenderData.RenderView;
-		if (renderView == null) return;
-		var renderStack = renderView.GetCameraRenderStack(RenderSpaceType.PhysicsSpace);
-		if (renderStack == null) return;
-		Camera[] cameras = renderStack.GetRenderCameras(false);
-		for (int i = 0; i < cameras.Length; i++) ExtendPhysicsRenderDistance(cameras[i]);
-	}
-
 	internal static void ExtendScaledRenderDistance(Camera camera)
 	{
-		if (camera == null) return;
+		if (camera == null || !ScalingSettings.ExtendFlightRenderDistance) return;
 		CameraFarClipState state = GetCameraFarClipState(camera);
 		RefreshCameraBaseline(camera, state);
 		double scaledBaseline = ScalingSettings.ExtendFlightRenderDistance && extendedRangeAllowed
@@ -368,20 +398,12 @@ internal static class ExtendFlightScaledRenderDistancePatch
 	private static void Postfix(Camera __0) => ScalingCameraZoom.ExtendScaledRenderDistance(__0);
 }
 
-[HarmonyPatch(typeof(UniverseCameraManager), "OnLateUpdate")]
-internal static class ExtendFlightPhysicsRenderDistanceEachFramePatch
-{
-	private static void Postfix(UniverseCameraManager __instance)
-	{
-		ScalingCameraZoom.ExtendActivePhysicsRenderCameras(__instance);
-	}
-}
-
 [HarmonyPatch(typeof(CameraClipPlaneManager), nameof(CameraClipPlaneManager.FarClipPlane), new Type[] { typeof(double), typeof(CelestialBodyData), typeof(PQSData) })]
 internal static class ExtendReduxLocalCameraFarClipPatch
 {
 	private static void Postfix(double __0, CelestialBodyData __1, ref float __result)
 	{
+		if (!ScalingSettings.ExtendFlightRenderDistance) return;
 		ScalingCameraZoom.UpdateAtmosphereRangeContext(__0, __1);
 		double required = ScalingCameraZoom.RequiredFarClipPlane;
 		if (required > __result) __result = (float)required;
