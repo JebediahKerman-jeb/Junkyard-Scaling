@@ -34,11 +34,11 @@ using UnityEngine.SceneManagement;
 [assembly: TargetFramework(".NETStandard,Version=v2.1", FrameworkDisplayName = ".NET Standard 2.1")]
 [assembly: AssemblyCompany("Jebediah Kerman, Codex")]
 [assembly: AssemblyConfiguration("Release")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2.0")]
+[assembly: AssemblyFileVersion("1.2.6.0")]
+[assembly: AssemblyInformationalVersion("1.2.6")]
 [assembly: AssemblyProduct("Junkyard Scaling")]
 [assembly: AssemblyTitle("Junkyard Scaling")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.6.0")]
 namespace Microsoft.CodeAnalysis
 {
 	[CompilerGenerated]
@@ -368,87 +368,174 @@ namespace JunkyardScaling
 			SavedAttachmentOffsetRestorePatch.ApplyPending();
 		}
 	}
-	[HarmonyPatch(typeof(Module_Fairing), "SpawnMeshes")]
-	internal static class FairingShellScaleSpawnPatch
+	[HarmonyPatch(typeof(Module_Fairing), "OnEnterEdit")]
+	internal static class FairingRadiusLimitsEnterEditPatch
 	{
-		private static void Postfix(Module_Fairing __instance)
+		private static void Prefix(Module_Fairing __instance)
 		{
-			FairingShellScalePatch.Apply(__instance);
-		}
-	}
-	[HarmonyPatch(typeof(Module_Fairing), "RefreshPanels")]
-	internal static class FairingShellScaleRefreshPatch
-	{
-		private static void Postfix(Module_Fairing __instance)
-		{
-			FairingShellScalePatch.Apply(__instance);
-		}
-	}
-	internal static class FairingShellScalePatch
-	{
-		private sealed class PanelScaleBaseline
-		{
-			public Vector3 LocalScale;
+			FairingRadiusLimits.BeginEdit(__instance);
 		}
 
-		private static readonly ConditionalWeakTable<Transform, PanelScaleBaseline> Baselines = new ConditionalWeakTable<Transform, PanelScaleBaseline>();
-		private static readonly FieldInfo? PieceGroupsField = typeof(Module_Fairing).GetField("_pieceGroups", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-		internal static void Apply(Module_Fairing? fairing)
+		private static void Postfix(Module_Fairing __instance)
 		{
-			if (fairing == null) return;
+			FairingRadiusLimits.ApplyScaled(__instance);
+		}
+	}
+	[HarmonyPatch(typeof(Module_Fairing), "OnExitEdit")]
+	internal static class FairingRadiusLimitsExitEditPatch
+	{
+		private static void Prefix(Module_Fairing __instance, bool __0)
+		{
+			FairingRadiusLimits.FinishEdit(__instance, __0);
+		}
+	}
+	internal static class FairingRadiusLimits
+	{
+		private sealed class Baseline
+		{
+			public float BaseRadius;
+			public float CloseRadius;
+			public float MaxRadius;
+			public float RuntimeCloseRadius;
+			public float AppliedScale = 1f;
+		}
+
+		private sealed class SectionSnapshot
+		{
+			public FairingCrossSection Section = null!;
+			public float Radius;
+			public float Height;
+			public float DefaultRadius;
+			public float DefaultHeight;
+		}
+
+		private sealed class EditSession
+		{
+			public bool NormalizeAllSections;
+			public List<SectionSnapshot> Sections = new List<SectionSnapshot>();
+		}
+
+		private static readonly ConditionalWeakTable<Module_Fairing, Baseline> Baselines = new ConditionalWeakTable<Module_Fairing, Baseline>();
+		private static readonly ConditionalWeakTable<Module_Fairing, EditSession> EditSessions = new ConditionalWeakTable<Module_Fairing, EditSession>();
+		private static readonly FieldInfo? DataField = typeof(Module_Fairing).GetField("_dataFairing", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		private static readonly FieldInfo? RuntimeCloseRadiusField = typeof(Module_Fairing).GetField("_closeRadius", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		internal static void BeginEdit(Module_Fairing fairing)
+		{
+			if (fairing == null || DataField?.GetValue(fairing) is not Data_Fairing data) return;
 			try
 			{
-				Module_JunkyardScale? scaleModule = fairing.GetComponent<Module_JunkyardScale>();
-				float scale = scaleModule != null ? scaleModule.ScaleData.Scale : 1f;
-				if (!ScaleRules.IsValid(scale)) return;
-				Transform partRoot = ((Component)fairing).transform;
-				HashSet<Transform> generatedRoots = new HashSet<Transform>();
-				if (PieceGroupsField?.GetValue(fairing) is Transform[] pieceGroups)
+				EditSessions.Remove(fairing);
+				EditSession session = new EditSession
 				{
-					foreach (Transform pieceGroup in pieceGroups)
+					NormalizeAllSections = data.CrossSections == null || data.CrossSections.Count == 0
+				};
+				if (data.CrossSections != null)
+				{
+					foreach (FairingCrossSection section in data.CrossSections)
 					{
-						if (pieceGroup == null) continue;
-						ApplyGeneratedTransformScale(partRoot, pieceGroup, scale);
-						generatedRoots.Add(pieceGroup);
+						if (section == null) continue;
+						session.Sections.Add(new SectionSnapshot
+						{
+							Section = section,
+							Radius = section.Radius,
+							Height = section.Height,
+							DefaultRadius = section.DefaultRadius,
+							DefaultHeight = section.DefaultHeight
+						});
 					}
 				}
-				if (fairing.Panels == null) return;
-				foreach (FairingPanel panel in fairing.Panels)
+				EditSessions.Add(fairing, session);
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not snapshot fairing sections before editing: " + exception.GetBaseException().Message);
+			}
+			ApplyScaled(fairing, data);
+		}
+
+		internal static void ApplyScaled(Module_Fairing fairing)
+		{
+			if (fairing == null || DataField?.GetValue(fairing) is not Data_Fairing data) return;
+			ApplyScaled(fairing, data);
+		}
+
+		private static void ApplyScaled(Module_Fairing fairing, Data_Fairing data)
+		{
+			try
+			{
+				if (!Baselines.TryGetValue(fairing, out Baseline baseline))
 				{
-					Transform? panelTransform = panel?.PanelGameObject != null ? panel.PanelGameObject.transform : null;
-					if (panelTransform == null || IsUnderGeneratedRoot(panelTransform, generatedRoots)) continue;
-					ApplyGeneratedTransformScale(partRoot, panelTransform, scale);
+					baseline = new Baseline
+					{
+						BaseRadius = data.BaseRadius,
+						CloseRadius = data.CloseRadius,
+						MaxRadius = data.MaxRadius,
+						RuntimeCloseRadius = RuntimeCloseRadiusField?.GetValue(fairing) is float closeRadius ? closeRadius : data.CloseRadius
+					};
+					Baselines.Add(fairing, baseline);
+				}
+				float scale = fairing.GetComponent<Module_JunkyardScale>()?.ScaleData.Scale ?? 1f;
+				if (fairing.OABPart is ObjectAssemblyPart part) scale = ScaleHierarchy.GetEffectiveScale(part);
+				if (!ScaleRules.IsValid(scale)) return;
+				baseline.AppliedScale = scale;
+				data.BaseRadius = baseline.BaseRadius * scale;
+				data.CloseRadius = baseline.CloseRadius * scale;
+				data.MaxRadius = baseline.MaxRadius * scale;
+				RuntimeCloseRadiusField?.SetValue(fairing, baseline.RuntimeCloseRadius * scale);
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not scale fairing radius limits: " + exception.GetBaseException().Message);
+			}
+		}
+
+		internal static void FinishEdit(Module_Fairing fairing, bool committed)
+		{
+			if (fairing == null || DataField?.GetValue(fairing) is not Data_Fairing data) return;
+			try
+			{
+				if (committed && Baselines.TryGetValue(fairing, out Baseline baseline) && EditSessions.TryGetValue(fairing, out EditSession session) && data.CrossSections != null)
+				{
+					float scale = baseline.AppliedScale;
+					if (ScaleRules.IsValid(scale) && Math.Abs(scale - 1f) > 0.001f)
+					{
+						float inverseScale = 1f / scale;
+						foreach (FairingCrossSection section in data.CrossSections)
+						{
+							if (section == null) continue;
+							SectionSnapshot? snapshot = session.Sections.Find(item => ReferenceEquals(item.Section, section));
+							if (session.NormalizeAllSections || snapshot == null)
+							{
+								section.Radius *= inverseScale;
+								section.Height *= inverseScale;
+								section.DefaultRadius *= inverseScale;
+								section.DefaultHeight *= inverseScale;
+								continue;
+							}
+							if (Math.Abs(section.Radius - snapshot.Radius) > 0.0001f) section.Radius *= inverseScale;
+							if (Math.Abs(section.Height - snapshot.Height) > 0.0001f) section.Height *= inverseScale;
+							if (Math.Abs(section.DefaultRadius - snapshot.DefaultRadius) > 0.0001f) section.DefaultRadius *= inverseScale;
+							if (Math.Abs(section.DefaultHeight - snapshot.DefaultHeight) > 0.0001f) section.DefaultHeight *= inverseScale;
+						}
+					}
 				}
 			}
 			catch (Exception exception)
 			{
-				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not scale generated fairing shell panels: " + exception.GetBaseException().Message);
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not normalize saved fairing sections: " + exception.GetBaseException().Message);
 			}
-		}
-
-		private static bool IsUnderGeneratedRoot(Transform transform, HashSet<Transform> generatedRoots)
-		{
-			foreach (Transform root in generatedRoots)
+			finally
 			{
-				if (transform == root || transform.IsChildOf(root)) return true;
+				if (Baselines.TryGetValue(fairing, out Baseline baseline))
+				{
+					data.BaseRadius = baseline.BaseRadius;
+					data.CloseRadius = baseline.CloseRadius;
+					data.MaxRadius = baseline.MaxRadius;
+					RuntimeCloseRadiusField?.SetValue(fairing, baseline.RuntimeCloseRadius);
+				}
+				EditSessions.Remove(fairing);
 			}
-			return false;
-		}
-
-		private static void ApplyGeneratedTransformScale(Transform partRoot, Transform generated, float scale)
-		{
-			if (!Baselines.TryGetValue(generated, out PanelScaleBaseline baseline))
-			{
-				baseline = new PanelScaleBaseline { LocalScale = generated.localScale };
-				Baselines.Add(generated, baseline);
-			}
-			// Generated fairing meshes are sometimes parented outside the part model hierarchy.
-			// Scale those roots directly; children already below the scaled model inherit its scale.
-			bool inheritsPartScale = generated == partRoot || generated.IsChildOf(partRoot);
-			Vector3 desiredScale = inheritsPartScale ? baseline.LocalScale : baseline.LocalScale * scale;
-			if ((generated.localScale - desiredScale).sqrMagnitude > 1E-06f)
-				generated.localScale = desiredScale;
 		}
 	}
 	[Serializable]
@@ -750,6 +837,7 @@ namespace JunkyardScaling
 			new Rule("Data_CargoBay", "BayInternalLength", 1.0),
 			new Rule("Data_Parachute", "areaDeployed", 2.0),
 			new Rule("Data_ResourceIntake", "area", 2.0),
+			new Rule("Data_ResourceIntake", "intakeSpeed", 1.0),
 			new Rule("Data_WheelBase", "Radius", 1.0),
 			new Rule("Data_WheelSuspension", "maximumLoad", 3.0, ScaleRules.WheelStressToleranceMultiplier),
 			new Rule("Data_WheelMotor", "MaxTorque", 3.0),
@@ -759,7 +847,19 @@ namespace JunkyardScaling
 			new Rule("Data_WheelMotorSteering", "SteeringTorque", 3.0)
 		};
 
+		private const string ResourceConverterRatePrefix = "$ResourceConverterRate$";
+
 		private static readonly MethodInfo MemberwiseCloneMethod = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+		private static readonly MethodInfo? ResourceConverterRefreshIngredientDataStructuresMethod = typeof(PartComponentModule_ResourceConverter).GetMethod("RefreshIngredientDataStructures", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static readonly FieldInfo? ResourceConverterSimulationDataField = typeof(PartComponentModule_ResourceConverter).GetField("_dataResourceConverter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static readonly MethodInfo? MineSetupIngredientDataStructuresMethod = typeof(Redux.Modules.PartComponentModule_Mine).GetMethod("SetupIngredientDataStructures", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static readonly MethodInfo? MineSetResourceRatesMethod = typeof(Redux.Modules.PartComponentModule_Mine).GetMethod("SetResourceRates", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static readonly FieldInfo? MineSimulationDataField = typeof(Redux.Modules.PartComponentModule_Mine).GetField("_dataMine", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
 		internal static int Capture(IEnumerable<SerializedPartModule>? modules, List<Data_JunkyardScale.ModuleFieldBaseline> baselines)
 		{
@@ -794,8 +894,9 @@ namespace JunkyardScaling
 			return false;
 		}
 
-		internal static int CaptureFromPartComponent(PartComponent? part, List<Data_JunkyardScale.ModuleFieldBaseline> baselines)
+		internal static int CaptureFromPartComponent(PartComponent? part, List<Data_JunkyardScale.ModuleFieldBaseline> baselines, out bool completed)
 		{
+			completed = false;
 			if (part == null) return 0;
 			HashSet<string> existing = new HashSet<string>(baselines.Select(b => b.DataType + "|" + b.FieldName), StringComparer.Ordinal);
 			int captured = 0;
@@ -816,6 +917,7 @@ namespace JunkyardScaling
 						if (data != null) captured += CaptureDataObject(data, baselines, existing);
 					}
 				}
+				completed = true;
 			}
 			catch (Exception exception)
 			{
@@ -828,6 +930,10 @@ namespace JunkyardScaling
 		{
 			string dataType = data.GetType().FullName ?? data.GetType().Name;
 			int captured = 0;
+			if (data is Data_ResourceConverter resourceConverter)
+				captured += CaptureResourceConverterRates(resourceConverter, dataType, baselines, existing);
+			else if (data is Redux.Modules.Data_Mine mineData)
+				captured += CaptureMineRates(mineData, dataType, baselines, existing);
 			for (int i = 0; i < Rules.Length; i++)
 			{
 				Rule rule = Rules[i];
@@ -838,7 +944,28 @@ namespace JunkyardScaling
 				try
 				{
 					double value = Convert.ToDouble(field.GetValue(data));
-					if (double.IsNaN(value) || double.IsInfinity(value) || !existing.Add(key)) continue;
+					if (double.IsNaN(value) || double.IsInfinity(value)) continue;
+					bool positiveIntakeBaseline = rule.DataType == "KSP.Modules.Data_ResourceIntake" &&
+						(rule.FieldName == "area" || rule.FieldName == "intakeSpeed");
+					if (positiveIntakeBaseline && value <= 0.0) continue;
+					if (!existing.Add(key))
+					{
+						// Older saves can contain a zero captured before Redux finished
+						// initializing intake data. Replace that unusable baseline once the
+						// live module exposes its configured positive value.
+						if (positiveIntakeBaseline)
+						{
+							Data_JunkyardScale.ModuleFieldBaseline? oldBaseline = baselines.FirstOrDefault(b => b.DataType == dataType && b.FieldName == rule.FieldName);
+							if (oldBaseline != null && oldBaseline.Value <= 0.0)
+							{
+								oldBaseline.Value = value;
+								oldBaseline.ScaleExponent = rule.Exponent;
+								oldBaseline.ScaleMultiplier = rule.Multiplier;
+								captured++;
+							}
+						}
+						continue;
+					}
 					baselines.Add(new Data_JunkyardScale.ModuleFieldBaseline
 					{
 						DataType = dataType,
@@ -854,20 +981,161 @@ namespace JunkyardScaling
 			return captured;
 		}
 
-		internal static bool ApplyToRuntimeDataObject(ModuleData data, Data_JunkyardScale scaleData, float scale, bool enabled, Guid partId)
+		private static int CaptureResourceConverterRates(Data_ResourceConverter converter, string dataType, List<Data_JunkyardScale.ModuleFieldBaseline> baselines, HashSet<string> existing)
+		{
+			if (converter.FormulaDefinitions == null) return 0;
+			int captured = 0;
+			for (int formulaIndex = 0; formulaIndex < converter.FormulaDefinitions.Count; formulaIndex++)
+			{
+				ResourceConverterFormulaDefinition formula = converter.FormulaDefinitions[formulaIndex];
+				if (formula == null) continue;
+				captured += CaptureResourceFormulaRates(formula, formulaIndex, dataType, baselines, existing);
+			}
+			return captured;
+		}
+
+		private static int CaptureMineRates(Redux.Modules.Data_Mine mine, string dataType, List<Data_JunkyardScale.ModuleFieldBaseline> baselines, HashSet<string> existing)
+		{
+			ResourceConverterFormulaDefinition? formula = mine.MiningFormulaDefinition;
+			return formula == null ? 0 : CaptureResourceFormulaRates(formula, 0, dataType, baselines, existing);
+		}
+
+		private static int CaptureResourceFormulaRates(ResourceConverterFormulaDefinition formula, int formulaIndex, string dataType, List<Data_JunkyardScale.ModuleFieldBaseline> baselines, HashSet<string> existing)
+		{
+			int captured = CaptureResourceSettings(formula.InputResources, formulaIndex, input: true, dataType, baselines, existing);
+			captured += CaptureResourceSettings(formula.OutputResources, formulaIndex, input: false, dataType, baselines, existing);
+			return captured;
+		}
+
+		private static int CaptureResourceSettings(List<PartModuleResourceSetting>? settings, int formulaIndex, bool input, string dataType, List<Data_JunkyardScale.ModuleFieldBaseline> baselines, HashSet<string> existing)
+		{
+			if (settings == null) return 0;
+			int captured = 0;
+			for (int settingIndex = 0; settingIndex < settings.Count; settingIndex++)
+			{
+				PartModuleResourceSetting setting = settings[settingIndex];
+				if (float.IsNaN(setting.Rate) || float.IsInfinity(setting.Rate) || setting.Rate == 0f) continue;
+				string fieldName = ResourceConverterRatePath(formulaIndex, input, settingIndex);
+				string key = dataType + "|" + fieldName;
+				if (!existing.Add(key)) continue;
+				baselines.Add(new Data_JunkyardScale.ModuleFieldBaseline
+				{
+					DataType = dataType,
+					FieldName = fieldName,
+					Value = setting.Rate,
+					ScaleExponent = 3.0,
+					ScaleMultiplier = 1.0
+				});
+				captured++;
+			}
+			return captured;
+		}
+
+		private static string ResourceConverterRatePath(int formulaIndex, bool input, int settingIndex)
+		{
+			return ResourceConverterRatePrefix + formulaIndex + ":" + (input ? "I" : "O") + ":" + settingIndex;
+		}
+
+		private static bool IsResourceConverterRatePath(string fieldName)
+		{
+			return fieldName != null && fieldName.StartsWith(ResourceConverterRatePrefix, StringComparison.Ordinal);
+		}
+
+		private static bool TrySetResourceConverterRate(object data, string fieldName, double value)
+		{
+			if (!IsResourceConverterRatePath(fieldName) ||
+				float.IsNaN((float)value) || float.IsInfinity((float)value) || Math.Abs(value) > float.MaxValue) return false;
+			string[] path = fieldName.Substring(ResourceConverterRatePrefix.Length).Split(':');
+			if (path.Length != 3 || !int.TryParse(path[0], out int formulaIndex) ||
+				!int.TryParse(path[2], out int settingIndex) || !TryGetResourceConverterFormula(data, formulaIndex, out ResourceConverterFormulaDefinition formula)) return false;
+			List<PartModuleResourceSetting>? settings = path[1] == "I" ? formula.InputResources : path[1] == "O" ? formula.OutputResources : null;
+			if (settings == null || settingIndex < 0 || settingIndex >= settings.Count) return false;
+			PartModuleResourceSetting setting = settings[settingIndex];
+			setting.Rate = (float)value;
+			settings[settingIndex] = setting;
+			return true;
+		}
+
+		private static bool TryReadResourceConverterRate(object data, string fieldName, out double value)
+		{
+			value = 0.0;
+			if (!IsResourceConverterRatePath(fieldName)) return false;
+			string[] path = fieldName.Substring(ResourceConverterRatePrefix.Length).Split(':');
+			if (path.Length != 3 || !int.TryParse(path[0], out int formulaIndex) ||
+				!int.TryParse(path[2], out int settingIndex) || !TryGetResourceConverterFormula(data, formulaIndex, out ResourceConverterFormulaDefinition formula)) return false;
+			List<PartModuleResourceSetting>? settings = path[1] == "I" ? formula.InputResources : path[1] == "O" ? formula.OutputResources : null;
+			if (settings == null || settingIndex < 0 || settingIndex >= settings.Count) return false;
+			value = settings[settingIndex].Rate;
+			return true;
+		}
+
+		private static bool TryGetResourceConverterFormula(object data, int formulaIndex, out ResourceConverterFormulaDefinition formula)
+		{
+			formula = null!;
+			if (data is Data_ResourceConverter converter && converter.FormulaDefinitions != null && formulaIndex >= 0 && formulaIndex < converter.FormulaDefinitions.Count)
+			{
+				formula = converter.FormulaDefinitions[formulaIndex];
+				return formula != null;
+			}
+			if (data is Redux.Modules.Data_Mine mine && formulaIndex == 0 && mine.MiningFormulaDefinition != null)
+			{
+				formula = mine.MiningFormulaDefinition;
+				return true;
+			}
+			return false;
+		}
+
+		private static object CloneModuleDataForScaling(object sourceData, List<Data_JunkyardScale.ModuleFieldBaseline> matching)
+		{
+			object clone = MemberwiseCloneMethod.Invoke(sourceData, null)!;
+			if (!matching.Any(baseline => IsResourceConverterRatePath(baseline.FieldName))) return clone;
+			if (sourceData is Data_ResourceConverter sourceConverter && clone is Data_ResourceConverter cloneConverter && sourceConverter.FormulaDefinitions != null)
+			{
+				List<ResourceConverterFormulaDefinition> formulas = new List<ResourceConverterFormulaDefinition>(sourceConverter.FormulaDefinitions.Count);
+				foreach (ResourceConverterFormulaDefinition? sourceFormula in sourceConverter.FormulaDefinitions)
+					formulas.Add(sourceFormula == null ? null! : CloneResourceConverterFormula(sourceFormula));
+				cloneConverter.FormulaDefinitions = formulas;
+			}
+			else if (sourceData is Redux.Modules.Data_Mine sourceMine && clone is Redux.Modules.Data_Mine cloneMine && sourceMine.MiningFormulaDefinition != null)
+			{
+				cloneMine.MiningFormulaDefinition = CloneResourceConverterFormula(sourceMine.MiningFormulaDefinition);
+			}
+			return clone;
+		}
+
+		private static ResourceConverterFormulaDefinition CloneResourceConverterFormula(ResourceConverterFormulaDefinition sourceFormula)
+		{
+			ResourceConverterFormulaDefinition formula = (ResourceConverterFormulaDefinition)MemberwiseCloneMethod.Invoke(sourceFormula, null)!;
+			formula.InputResources = sourceFormula.InputResources != null ? new List<PartModuleResourceSetting>(sourceFormula.InputResources) : null!;
+			formula.OutputResources = sourceFormula.OutputResources != null ? new List<PartModuleResourceSetting>(sourceFormula.OutputResources) : null!;
+			return formula;
+		}
+
+		internal static bool ApplyToRuntimeDataObject(ModuleData data, Data_JunkyardScale scaleData, float scale, bool enabled, Guid partId, string partName)
 		{
 			if (data == null || scaleData == null || !ScaleRules.IsValid(scale)) return false;
-			CaptureRuntimeDataObject(data, scaleData, partId);
+			CaptureRuntimeDataObject(data, scaleData, partId, partName);
 			string dataType = data.GetType().FullName ?? data.GetType().Name;
 			bool changed = false;
 			foreach (Data_JunkyardScale.ModuleFieldBaseline baseline in scaleData.ModuleFieldBaselines)
 			{
 				if (!string.Equals(baseline.DataType, dataType, StringComparison.Ordinal)) continue;
+				bool scaleRuleExists = TryGetRule(dataType, baseline.FieldName, out _);
+				bool resourceConverterRate = IsResourceConverterRatePath(baseline.FieldName);
+				if (resourceConverterRate)
+				{
+					double target = enabled ? baseline.Value * Math.Pow(scale, baseline.ScaleExponent) * baseline.ScaleMultiplier : baseline.Value;
+					double current = 0.0;
+					if (TryReadResourceConverterRate(data, baseline.FieldName, out current) &&
+						Math.Abs(current - target) > Math.Max(0.000001, Math.Abs(target) * 0.000001) &&
+						TrySetResourceConverterRate(data, baseline.FieldName, target)) changed = true;
+					continue;
+				}
 				FieldInfo? field = data.GetType().GetField(baseline.FieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 				if (field == null || !IsNumeric(field.FieldType)) continue;
 				try
 				{
-						double target = enabled && TryGetRule(dataType, baseline.FieldName, out _)
+						double target = enabled && scaleRuleExists
 							? baseline.Value * Math.Pow(scale, baseline.ScaleExponent) * baseline.ScaleMultiplier
 							: baseline.Value;
 					double current = Convert.ToDouble(field.GetValue(data));
@@ -880,14 +1148,53 @@ namespace JunkyardScaling
 			return changed;
 		}
 
-		internal static void CaptureRuntimeDataObject(ModuleData data, Data_JunkyardScale scaleData, Guid partId)
+		internal static void CaptureRuntimeDataObject(ModuleData data, Data_JunkyardScale scaleData, Guid partId, string partName)
 		{
 			if (data == null || scaleData == null) return;
 			if (scaleData.ModuleFieldBaselines == null) scaleData.ModuleFieldBaselines = new List<Data_JunkyardScale.ModuleFieldBaseline>();
 			HashSet<string> existing = new HashSet<string>(scaleData.ModuleFieldBaselines.Select(b => b.DataType + "|" + b.FieldName), StringComparer.Ordinal);
 			if (CaptureDataObject(data, scaleData.ModuleFieldBaselines, existing) <= 0) return;
-			scaleData.ModuleFieldBaselineVersion = 1;
-			FlightScalePersistence.Remember(partId, scaleData);
+			scaleData.ModuleFieldBaselineVersion = Math.Max(scaleData.ModuleFieldBaselineVersion, 1);
+			FlightScalePersistence.Remember(partId, scaleData, partName);
+		}
+
+		internal static void RefreshResourceConverterRuntime(ModuleData data, PartComponentModule? module, string partName)
+		{
+			if (data is not Data_ResourceConverter || module is not PartComponentModule_ResourceConverter converterModule) return;
+			try
+			{
+				ResourceConverterSimulationDataField?.SetValue(converterModule, data);
+				ResourceConverterRefreshIngredientDataStructuresMethod?.Invoke(converterModule, null);
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not refresh resource converter rates on " + partName + ": " + exception.GetBaseException().Message);
+			}
+		}
+
+		internal static Data_ResourceConverter? GetSimulationResourceConverterData(PartComponentModule_ResourceConverter? module)
+		{
+			return module == null ? null : ResourceConverterSimulationDataField?.GetValue(module) as Data_ResourceConverter;
+		}
+
+		internal static Redux.Modules.Data_Mine? GetSimulationMineData(Redux.Modules.PartComponentModule_Mine? module)
+		{
+			return module == null ? null : MineSimulationDataField?.GetValue(module) as Redux.Modules.Data_Mine;
+		}
+
+		internal static void RefreshMineRuntime(Redux.Modules.Data_Mine data, PartComponentModule? module, string partName)
+		{
+			if (data == null || module is not Redux.Modules.PartComponentModule_Mine mineModule) return;
+			try
+			{
+				MineSimulationDataField?.SetValue(mineModule, data);
+				MineSetupIngredientDataStructuresMethod?.Invoke(mineModule, null);
+				MineSetResourceRatesMethod?.Invoke(mineModule, null);
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not refresh mine resource rates on " + partName + ": " + exception.GetBaseException().Message);
+			}
 		}
 
 		internal static bool HasWheelModule(Data_JunkyardScale? scaleData)
@@ -927,10 +1234,16 @@ namespace JunkyardScaling
 					string dataType = sourceData.GetType().FullName ?? sourceData.GetType().Name;
 					List<Data_JunkyardScale.ModuleFieldBaseline> matching = scaleData.ModuleFieldBaselines.FindAll(b => string.Equals(b.DataType, dataType, StringComparison.Ordinal));
 					if (matching.Count == 0) continue;
-					object clonedData = MemberwiseCloneMethod.Invoke(sourceData, null)!;
+					object clonedData = CloneModuleDataForScaling(sourceData, matching);
 					bool dataChanged = false;
 					foreach (Data_JunkyardScale.ModuleFieldBaseline baseline in matching)
 					{
+						if (IsResourceConverterRatePath(baseline.FieldName))
+						{
+							double converterRate = enabled ? baseline.Value * Math.Pow(scale, baseline.ScaleExponent) * baseline.ScaleMultiplier : baseline.Value;
+							if (TrySetResourceConverterRate(clonedData, baseline.FieldName, converterRate)) dataChanged = true;
+							continue;
+						}
 						FieldInfo? field = clonedData.GetType().GetField(baseline.FieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 						if (field == null || !IsNumeric(field.FieldType)) continue;
 						try
@@ -959,15 +1272,16 @@ namespace JunkyardScaling
 
 		internal static bool ApplyToPartComponent(PartComponent? part, Data_JunkyardScale scaleData, bool enabled)
 		{
-			if (part == null || scaleData.ModuleFieldBaselines == null) return false;
-			if (scaleData.ModuleFieldBaselineVersion < 1)
+			if (part == null) return false;
+			if (scaleData.ModuleFieldBaselines == null) scaleData.ModuleFieldBaselines = new List<Data_JunkyardScale.ModuleFieldBaseline>();
+			// Keep adding baselines when new module types gain scaling support. Older saves
+			// may already have version 2 set from before resource-converter rates existed.
+			int captured = Capture(part.PartData?.serializedPartModules, scaleData.ModuleFieldBaselines);
+			captured += CaptureFromPartComponent(part, scaleData.ModuleFieldBaselines, out bool componentDataScanned);
+			if (captured > 0 || componentDataScanned || part.PartData?.serializedPartModules != null)
 			{
-				int captured = CaptureFromPartComponent(part, scaleData.ModuleFieldBaselines);
-				if (captured > 0)
-				{
-					scaleData.ModuleFieldBaselineVersion = 1;
-					FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData);
-				}
+				scaleData.ModuleFieldBaselineVersion = Math.Max(scaleData.ModuleFieldBaselineVersion, 2);
+				FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData, part.PartName);
 			}
 			if (scaleData.ModuleFieldBaselines.Count == 0) return false;
 			bool changed = false;
@@ -993,6 +1307,12 @@ namespace JunkyardScaling
 						bool dataChanged = false;
 						foreach (Data_JunkyardScale.ModuleFieldBaseline baseline in matching)
 						{
+							if (IsResourceConverterRatePath(baseline.FieldName))
+							{
+								double converterRate = enabled ? baseline.Value * Math.Pow(scaleData.Scale, baseline.ScaleExponent) * baseline.ScaleMultiplier : baseline.Value;
+								if (TrySetResourceConverterRate(data, baseline.FieldName, converterRate)) dataChanged = true;
+								continue;
+							}
 							FieldInfo? field = data.GetType().GetField(baseline.FieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 							if (field == null || !IsNumeric(field.FieldType)) continue;
 							try
@@ -1009,6 +1329,17 @@ namespace JunkyardScaling
 						changed = true;
 						if (dataType == "KSP.Modules.Data_Transmitter") transmitterChanged = true;
 						if (manager.Exists(module.ModuleEntity)) Module_JunkyardScale.BindAndNotifyScaledModuleData(manager, data, module.ModuleEntity, part.PartName + " (" + dataType + ")");
+						if (data is Data_ResourceConverter && module is PartComponentModule_ResourceConverter resourceConverterModule)
+						{
+							// The live converter snapshots formula rates into ingredient/product
+							// lists on start. Refresh those lists so its next fixed update submits
+							// requests using the scaled rates.
+							RefreshResourceConverterRuntime(data, resourceConverterModule, part.PartName);
+						}
+						else if (data is Redux.Modules.Data_Mine mineData && module is Redux.Modules.PartComponentModule_Mine mineModule)
+						{
+							RefreshMineRuntime(mineData, mineModule, part.PartName);
+						}
 					}
 				}
 			}
@@ -1016,7 +1347,7 @@ namespace JunkyardScaling
 			{
 				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not apply SDK module scaling to " + part.PartName + ": " + exception.GetBaseException().Message);
 			}
-			if (changed && scaleData.ModuleFieldBaselineVersion >= 1) FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData);
+			if (changed && scaleData.ModuleFieldBaselineVersion >= 1) FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData, part.PartName);
 			if (transmitterChanged) RefreshTelemetry(part);
 			return changed;
 		}
@@ -1164,6 +1495,7 @@ namespace JunkyardScaling
 		[Serializable]
 		public sealed class FlightScaleRecord
 		{
+			public string PartName = "";
 			public float Scale = 1f;
 			public float VisualScale = 1f;
 			public int VisualScaleVersion;
@@ -1198,10 +1530,11 @@ namespace JunkyardScaling
 			public bool SavedAttachmentOffsetUsesNode;
 			public Vector3 SavedAttachmentOffset;
 
-			internal static FlightScaleRecord From(Data_JunkyardScale data)
+			internal static FlightScaleRecord From(Data_JunkyardScale data, string partName = "")
 			{
 				return new FlightScaleRecord
 				{
+					PartName = partName ?? "",
 					Scale = data.Scale,
 					VisualScale = data.VisualScale,
 					VisualScaleVersion = data.VisualScaleVersion,
@@ -1300,7 +1633,7 @@ namespace JunkyardScaling
 		private static bool dirty;
 		private static int pendingChanges;
 
-		internal static void Remember(Guid id, Data_JunkyardScale data)
+		internal static void Remember(Guid id, Data_JunkyardScale data, string partName)
 		{
 			if (id == Guid.Empty || data == null || !ScaleRules.IsValid(data.Scale)) return;
 			ScalingCameraZoom.UpdatePartScale(id, data.Scale, data.BaseDimensionMeters * data.Scale);
@@ -1317,7 +1650,7 @@ namespace JunkyardScaling
 				}
 				return;
 			}
-			FlightScaleRecord record = FlightScaleRecord.From(data);
+			FlightScaleRecord record = FlightScaleRecord.From(data, partName);
 			string json = JsonUtility.ToJson(record);
 			if (PlayerPrefs.HasKey(stateKey) && PlayerPrefs.GetString(stateKey, string.Empty) == json) return;
 			PlayerPrefs.SetString(stateKey, json);
@@ -1326,7 +1659,7 @@ namespace JunkyardScaling
 			pendingChanges++;
 		}
 
-		internal static bool TryGetState(Guid id, out Data_JunkyardScale data)
+		internal static bool TryGetState(Guid id, string partName, out Data_JunkyardScale data)
 		{
 			data = null!;
 			if (id == Guid.Empty) return false;
@@ -1335,7 +1668,9 @@ namespace JunkyardScaling
 			try
 			{
 				FlightScaleRecord? record = JsonUtility.FromJson<FlightScaleRecord>(PlayerPrefs.GetString(key, string.Empty));
-				if (record == null || !ScaleRules.IsValid(record.Scale) || Math.Abs(record.Scale - 1f) <= 0.001f) return false;
+				if (record == null || string.IsNullOrEmpty(partName) ||
+					!string.Equals(record.PartName, partName, StringComparison.Ordinal) ||
+					!ScaleRules.IsValid(record.Scale) || Math.Abs(record.Scale - 1f) <= 0.001f) return false;
 				data = record.ToData();
 				ScalingCameraZoom.UpdatePartScale(id, data.Scale, data.BaseDimensionMeters * data.Scale);
 				return true;
@@ -1377,6 +1712,8 @@ namespace JunkyardScaling
 	{
 		private sealed class Snapshot
 		{
+			internal readonly string PartName;
+
 			internal readonly float Scale;
 
 			internal readonly bool ScalePartProperties;
@@ -1385,11 +1722,12 @@ namespace JunkyardScaling
 
 			internal readonly List<(string Name, double Capacity)> Resources = new List<(string, double)>();
 
-			internal Snapshot(Data_JunkyardScale data)
+			internal Snapshot(Data_JunkyardScale data, string partName)
 			{
+				PartName = partName ?? string.Empty;
 				Scale = data.Scale;
 				ScalePartProperties = data.GetScalePartProperties();
-				Properties = FlightScalePersistence.FlightScaleRecord.From(data).ToData();
+				Properties = FlightScalePersistence.FlightScaleRecord.From(data, PartName).ToData();
 				if (data.Resources == null)
 				{
 					return;
@@ -1548,7 +1886,7 @@ namespace JunkyardScaling
 
 		private static readonly FieldInfo? ResourceIntakeDataField = typeof(Module_ResourceIntake).GetField("dataResourceIntake", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
-		internal static void Remember(Guid id, Data_JunkyardScale data)
+		internal static void Remember(Guid id, Data_JunkyardScale data, string partName)
 		{
 			if (!(id == Guid.Empty))
 			{
@@ -1556,8 +1894,8 @@ namespace JunkyardScaling
 				{
 					Launches.Clear();
 				}
-				Launches[id] = new Snapshot(data);
-				FlightScalePersistence.Remember(id, data);
+				Launches[id] = new Snapshot(data, partName);
+				FlightScalePersistence.Remember(id, data, partName);
 			}
 		}
 
@@ -1589,12 +1927,18 @@ namespace JunkyardScaling
 				foundModule.DataModules.TryGetValue(typeof(Data_JunkyardScale), out var moduleData) &&
 				moduleData is Data_JunkyardScale liveData && ScaleRules.IsValid(liveData.Scale))
 			{
-				snapshot = new Snapshot(liveData);
+				snapshot = new Snapshot(liveData, part.PartName);
 				return true;
 			}
-			if (Launches.TryGetValue(part.GlobalId.Guid, out snapshot)) return true;
-			if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, out Data_JunkyardScale savedData)) return false;
-			snapshot = new Snapshot(savedData);
+			if (Launches.TryGetValue(part.GlobalId.Guid, out snapshot))
+			{
+				if (string.Equals(snapshot.PartName, part.PartName, StringComparison.Ordinal)) return true;
+				// Part GUIDs can be reused between loaded craft. Never let a cached scale
+				// snapshot for another part name affect this untouched part.
+				Launches.Remove(part.GlobalId.Guid);
+			}
+			if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out Data_JunkyardScale savedData)) return false;
+			snapshot = new Snapshot(savedData, part.PartName);
 			Launches[part.GlobalId.Guid] = snapshot;
 			return true;
 		}
@@ -1638,7 +1982,7 @@ namespace JunkyardScaling
 					return false;
 				}
 			}
-			return !FlightScalePersistence.TryGetState(part.GlobalId.Guid, out _);
+			return !FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out _);
 		}
 
 		internal static bool AreFlightResourcesApplied(PartComponent? part)
@@ -1649,7 +1993,7 @@ namespace JunkyardScaling
 			{
 				return snapshot.Resources.Count == 0 && (!snapshot.ScalePartProperties || !HasResourceDefinitions(part));
 			}
-			if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, out Data_JunkyardScale data)) return true;
+			if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out Data_JunkyardScale data)) return true;
 			return (data.Resources == null || data.Resources.Count == 0) && (!data.GetScalePartProperties() || !HasResourceDefinitions(part));
 		}
 
@@ -2005,7 +2349,7 @@ namespace JunkyardScaling
 				{
 					Launches.Remove(partId);
 					ScalingCameraZoom.RemovePartScale(partId);
-					FlightScalePersistence.Remember(partId, liveData);
+					FlightScalePersistence.Remember(partId, liveData, part.PartName);
 					FlightScalePersistence.Flush();
 					unscaledApplied.UnitScaleConfirmed = true;
 				}
@@ -2024,9 +2368,9 @@ namespace JunkyardScaling
 			Launches[partId] = value;
 			if (RecoverResourceBaselines(part, value.Properties))
 			{
-				value = new Snapshot(value.Properties);
+				value = new Snapshot(value.Properties, value.PartName);
 				Launches[partId] = value;
-				FlightScalePersistence.Remember(partId, value.Properties);
+				FlightScalePersistence.Remember(partId, value.Properties, part.PartName);
 				FlightScalePersistence.Flush();
 				ScalingLog.Debug("[Junkyard Scaling] Recovered and persisted missing resource baselines from part definition part=" + part.PartName + " resources=" + value.Resources.Count);
 			}
@@ -2200,7 +2544,7 @@ namespace JunkyardScaling
 			if (rcs != null && rcsData != null)
 			{
 				ViewRcsState state = ViewRcsStates.GetOrCreateValue(rcs);
-				ModuleFieldScaling.CaptureRuntimeDataObject(rcsData, scaleData, part.GlobalId.Guid);
+				ModuleFieldScaling.CaptureRuntimeDataObject(rcsData, scaleData, part.GlobalId.Guid, part.PartName);
 				double baselineThrust = GetModuleFieldBaseline(scaleData, "KSP.Modules.Data_RCS", "maxThrust");
 				if (!state.HasBaseMaxFuelFlow && RcsMaxFuelFlowField != null && baselineThrust > 0.0)
 				{
@@ -2212,7 +2556,7 @@ namespace JunkyardScaling
 						state.HasBaseMaxFuelFlow = true;
 					}
 				}
-				ModuleFieldScaling.ApplyToRuntimeDataObject(rcsData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(rcsData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 				if (state.HasBaseMaxFuelFlow && RcsMaxFuelFlowField != null && baselineThrust > 0.0)
 				{
 					double desiredThrust = enabled
@@ -2225,7 +2569,7 @@ namespace JunkyardScaling
 			Module_Parachute? parachute = view.GetModule<Module_Parachute>() ?? view.GetComponent<Module_Parachute>();
 			ModuleData? parachuteData = parachute != null ? ParachuteDataField?.GetValue(parachute) as ModuleData : null;
 			if (parachuteData != null)
-				ModuleFieldScaling.ApplyToRuntimeDataObject(parachuteData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(parachuteData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 			Data_Drag? parachuteDragData = parachute != null ? ParachuteDragField?.GetValue(parachute) as Data_Drag : null;
 			if (parachuteDragData != null)
 				ApplyParachuteDragScale(parachuteDragData, snapshot.Scale, enabled);
@@ -2233,22 +2577,22 @@ namespace JunkyardScaling
 			Module_ReactionWheel? reactionWheel = view.GetModule<Module_ReactionWheel>() ?? view.GetComponent<Module_ReactionWheel>();
 			ModuleData? reactionWheelData = reactionWheel != null ? ReactionWheelDataField?.GetValue(reactionWheel) as ModuleData : null;
 			if (reactionWheelData != null)
-				ModuleFieldScaling.ApplyToRuntimeDataObject(reactionWheelData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(reactionWheelData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 
 			Module_DockingNode? dockingNode = view.GetModule<Module_DockingNode>() ?? view.GetComponent<Module_DockingNode>();
 			ModuleData? dockingNodeData = dockingNode != null ? DockingNodeDataField?.GetValue(dockingNode) as ModuleData : null;
 			if (dockingNodeData != null)
-				ModuleFieldScaling.ApplyToRuntimeDataObject(dockingNodeData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(dockingNodeData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 
 			Module_WheelSuspension? wheelSuspension = view.GetModule<Module_WheelSuspension>() ?? view.GetComponent<Module_WheelSuspension>();
 			ModuleData? wheelSuspensionData = wheelSuspension != null ? WheelSuspensionDataField?.GetValue(wheelSuspension) as ModuleData : null;
 			if (wheelSuspensionData != null)
-				ModuleFieldScaling.ApplyToRuntimeDataObject(wheelSuspensionData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(wheelSuspensionData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 
 			Module_ResourceIntake? intake = view.GetModule<Module_ResourceIntake>() ?? view.GetComponent<Module_ResourceIntake>();
 			ModuleData? intakeData = intake != null ? ResourceIntakeDataField?.GetValue(intake) as ModuleData : null;
 			if (intakeData != null)
-				ModuleFieldScaling.ApplyToRuntimeDataObject(intakeData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid);
+				ModuleFieldScaling.ApplyToRuntimeDataObject(intakeData, scaleData, snapshot.Scale, enabled, part.GlobalId.Guid, part.PartName);
 		}
 
 		private static double GetRuntimeModuleFieldValue(ModuleData data, string fieldName)
@@ -2508,6 +2852,229 @@ namespace JunkyardScaling
 			FlightScaleBridge.ScaleConfiguredVolumetricPlume(__instance);
 		}
 	}
+	[HarmonyPatch(typeof(Module_ResourceIntake), "OnModuleFixedUpdate")]
+	internal static class ResourceIntakeTransformRecoveryPatch
+	{
+		private sealed class RecoveryState
+		{
+			internal float NextResolveAt;
+			internal bool LoggedStale;
+			internal bool LoggedRecovered;
+		}
+
+		private static readonly ConditionalWeakTable<Module_ResourceIntake, RecoveryState> States = new ConditionalWeakTable<Module_ResourceIntake, RecoveryState>();
+		private static readonly FieldInfo? IntakeTransformField = typeof(Module_ResourceIntake).GetField("intakeTransform", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		private static readonly FieldInfo? IntakeDataField = typeof(Module_ResourceIntake).GetField("dataResourceIntake", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static void Prefix(Module_ResourceIntake __instance)
+		{
+			try
+			{
+				if (__instance == null || IntakeTransformField == null) return;
+				PartBehavior? part = __instance.part;
+				Transform? modelRoot = part?.ModelTransform;
+				if (part == null || modelRoot == null) return;
+				Transform? existing = IntakeTransformField.GetValue(__instance) as Transform;
+				if (existing != null && (existing == modelRoot || existing.IsChildOf(modelRoot))) return;
+				RecoveryState state = States.GetOrCreateValue(__instance);
+				float now = Time.realtimeSinceStartup;
+				if (now < state.NextResolveAt) return;
+				state.NextResolveAt = now + 0.25f;
+				if (existing != null && !state.LoggedStale)
+				{
+					state.LoggedStale = true;
+					ScalingLog.Debug("[Junkyard Scaling] Intake transform belongs to an old model; rebinding after launch part=" + (part.Model?.PartName ?? "<unknown>"));
+				}
+				if (IntakeDataField?.GetValue(__instance) is not Data_ResourceIntake data || string.IsNullOrEmpty(data.intakeTransformName)) return;
+
+				// Redux resolves the named intake transform once in InitProperties. A
+				// VAB-to-flight transition can retain a valid Transform from the builder,
+				// so a null check alone misses it. Rebind when it is not under the live
+				// flight model, retrying after the hierarchy becomes available.
+				Transform? intakeTransform = part.FindModelTransform(data.intakeTransformName);
+				if (intakeTransform == null || (intakeTransform != modelRoot && !intakeTransform.IsChildOf(modelRoot))) return;
+				IntakeTransformField.SetValue(__instance, intakeTransform);
+				if (!state.LoggedRecovered)
+				{
+					state.LoggedRecovered = true;
+					ScalingLog.Debug("[Junkyard Scaling] Rebound intake transform to live model part=" + (part.Model?.PartName ?? "<unknown>") + " transform=" + data.intakeTransformName);
+				}
+			}
+			catch (Exception exception)
+			{
+				ScalingLog.Debug("[Junkyard Scaling] Intake transform recovery deferred: " + exception.GetBaseException().Message);
+			}
+		}
+	}
+	[HarmonyPatch(typeof(PartComponentModule_ResourceIntake), "OnUpdate")]
+	internal static class ResourceIntakeRequestRecoveryPatch
+	{
+		private sealed class RecoveryState
+		{
+			internal bool Ready;
+			internal bool LoggedMissing;
+			internal bool LoggedRecovered;
+			internal float RetryAfter;
+		}
+
+		private static readonly ConditionalWeakTable<PartComponentModule_ResourceIntake, RecoveryState> States = new ConditionalWeakTable<PartComponentModule_ResourceIntake, RecoveryState>();
+		private static readonly FieldInfo? IntakeDataField = typeof(PartComponentModule_ResourceIntake).GetField("dataResourceIntake", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		private static readonly PropertyInfo? RequestBrokerProperty = typeof(PartComponentModule).GetProperty("resourceFlowRequestBroker", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static bool Prefix(PartComponentModule_ResourceIntake __instance)
+		{
+			if (__instance == null) return false;
+			RecoveryState state = States.GetOrCreateValue(__instance);
+			if (state.Ready) return true;
+			float now = Time.realtimeSinceStartup;
+			if (now < state.RetryAfter) return false;
+			state.RetryAfter = now + 1f;
+			try
+			{
+				if (__instance.DataModules == null || !__instance.DataModules.TryGetByType<Data_ResourceIntake>(out Data_ResourceIntake data) || data == null)
+				{
+					if (!state.LoggedMissing)
+					{
+						state.LoggedMissing = true;
+						ScalingLog.Debug("[Junkyard Scaling] Intake simulation data not bound at start; waiting for Redux module data.");
+					}
+					return false;
+				}
+
+				if (IntakeDataField != null && !ReferenceEquals(IntakeDataField.GetValue(__instance), data))
+					IntakeDataField.SetValue(__instance, data);
+				ResourceFlowRequestBroker? broker = RequestBrokerProperty?.GetValue(__instance) as ResourceFlowRequestBroker;
+				if (broker == null) return false;
+				bool resourceIdReady = data.IntakeResourceID != ResourceDefinitionID.InvalidID;
+				if (!resourceIdReady && !string.IsNullOrEmpty(data.resourceName))
+				{
+					ResourceDefinitionDatabase? database = GameManager.Instance?.Game?.ResourceDefinitionDatabase;
+					if (database != null)
+					{
+						ResourceDefinitionID resolvedId = database.GetResourceIDFromName(data.resourceName);
+						if (database.IsValidResourceID(resolvedId))
+						{
+							data.IntakeResourceID = resolvedId;
+							resourceIdReady = true;
+						}
+					}
+				}
+				bool requestReady = data.RequestEntity != Entity.Null && broker.HasRequest(data.RequestEntity);
+				if (!resourceIdReady || !requestReady)
+				{
+					data.SetupResourceRequest(broker);
+					resourceIdReady = data.IntakeResourceID != ResourceDefinitionID.InvalidID;
+					requestReady = data.RequestEntity != Entity.Null && broker.HasRequest(data.RequestEntity);
+				}
+				if (!resourceIdReady || !requestReady)
+				{
+					if (!state.LoggedMissing)
+					{
+						state.LoggedMissing = true;
+						UnityEngine.Debug.LogWarning("[Junkyard Scaling] Intake request is still unavailable part=" +
+							(__instance.Part?.PartName ?? "<unknown>") + " resource=" + data.resourceName +
+							" idReady=" + resourceIdReady + " requestReady=" + requestReady +
+							" area=" + data.area + " intakeSpeed=" + data.intakeSpeed);
+					}
+					return false;
+				}
+				state.Ready = true;
+				if (state.LoggedMissing && !state.LoggedRecovered)
+				{
+					state.LoggedRecovered = true;
+					ScalingLog.Debug("[Junkyard Scaling] Intake resource request recovered after data initialization.");
+				}
+				return true;
+			}
+			catch (Exception exception)
+			{
+				if (!state.LoggedMissing)
+				{
+					state.LoggedMissing = true;
+					ScalingLog.Debug("[Junkyard Scaling] Intake request setup is not ready yet: " + exception.GetBaseException().Message);
+				}
+				return false;
+			}
+		}
+	}
+	[HarmonyPatch(typeof(PartComponentModule_ResourceConverter), "OnStart", new Type[] { typeof(double) })]
+	internal static class FlightResourceConverterScaleAfterStartPatch
+	{
+		private static readonly MethodInfo? ResourceConverterSetResourceRatesMethod = typeof(PartComponentModule_ResourceConverter).GetMethod("SetResourceRates", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static void Postfix(PartComponentModule_ResourceConverter __instance)
+		{
+			try
+			{
+				PartComponent? part = __instance?.Part;
+				if (part == null) return;
+				Data_JunkyardScale? scaleData = null;
+				if (part.TryGetModule(typeof(PartComponentModule_JunkyardScale), out PartComponentModule? scaleModule) &&
+					scaleModule?.DataModules != null &&
+					scaleModule.DataModules.TryGetValue(typeof(Data_JunkyardScale), out ModuleData liveData) &&
+					liveData is Data_JunkyardScale typedData)
+				{
+					scaleData = typedData;
+				}
+				else if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out scaleData!))
+				{
+					return;
+				}
+				if (!ScaleRules.IsValid(scaleData.Scale) || Math.Abs(scaleData.Scale - 1f) <= 0.001f) return;
+				bool enabled = scaleData.GetScalePartProperties();
+				Module_JunkyardScale.ApplyFlightModuleFieldProperties(part, scaleData, enabled);
+				Data_ResourceConverter? converterData = ModuleFieldScaling.GetSimulationResourceConverterData(__instance);
+				if (converterData == null && __instance.DataModules != null && __instance.DataModules.TryGetByType<Data_ResourceConverter>(out Data_ResourceConverter liveConverterData)) converterData = liveConverterData;
+				if (converterData != null) ModuleFieldScaling.ApplyToRuntimeDataObject(converterData, scaleData, scaleData.Scale, enabled, part.GlobalId.Guid, part.PartName + " (resource converter runtime)");
+				if (converterData != null)
+				{
+					ModuleFieldScaling.RefreshResourceConverterRuntime(converterData, __instance, part.PartName);
+					// OnUpdate rebuilds command rates from the cached ingredient/product lists.
+					// Refresh them and submit the new rates immediately after converter startup.
+					try { ResourceConverterSetResourceRatesMethod?.Invoke(__instance, null); }
+					catch (Exception exception) { UnityEngine.Debug.LogWarning("[Junkyard Scaling] Could not refresh drill request rates on " + part.PartName + ": " + exception.GetBaseException().Message); }
+				}
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Resource converter post-start sync failed: " + exception.GetBaseException().Message);
+			}
+		}
+	}
+	[HarmonyPatch(typeof(Redux.Modules.PartComponentModule_Mine), "OnStart", new Type[] { typeof(double) })]
+	internal static class FlightMineScaleAfterStartPatch
+	{
+		private static void Postfix(Redux.Modules.PartComponentModule_Mine __instance)
+		{
+			try
+			{
+				PartComponent? part = __instance?.Part;
+				if (part == null) return;
+				Data_JunkyardScale? scaleData = null;
+				if (part.TryGetModule(typeof(PartComponentModule_JunkyardScale), out PartComponentModule? scaleModule) &&
+					scaleModule?.DataModules != null &&
+					scaleModule.DataModules.TryGetValue(typeof(Data_JunkyardScale), out ModuleData liveData) &&
+					liveData is Data_JunkyardScale typedData)
+				{
+					scaleData = typedData;
+				}
+				else if (!FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out scaleData!))
+				{
+					return;
+				}
+				if (!ScaleRules.IsValid(scaleData.Scale) || Math.Abs(scaleData.Scale - 1f) <= 0.001f) return;
+				bool enabled = scaleData.GetScalePartProperties();
+				Module_JunkyardScale.ApplyFlightModuleFieldProperties(part, scaleData, enabled);
+				Redux.Modules.Data_Mine? mineData = ModuleFieldScaling.GetSimulationMineData(__instance);
+				bool directChanged = mineData != null && ModuleFieldScaling.ApplyToRuntimeDataObject(mineData, scaleData, scaleData.Scale, enabled, part.GlobalId.Guid, part.PartName + " (mine runtime)");
+				if (directChanged && mineData != null) ModuleFieldScaling.RefreshMineRuntime(mineData, __instance, part.PartName);
+			}
+			catch (Exception exception)
+			{
+				UnityEngine.Debug.LogWarning("[Junkyard Scaling] Mine post-start sync failed: " + exception.GetBaseException().Message);
+			}
+		}
+	}
 	[HarmonyPatch(typeof(PartBehavior), "SyncTo")]
 	internal static class FlightVisualPatch
 	{
@@ -2580,49 +3147,14 @@ namespace JunkyardScaling
 					if (Math.Abs(scale - 1f) > 0.001f) return true;
 				}
 			}
-			if (FlightScalePersistence.TryGet(part.GlobalId.Guid, out scale))
+			if (FlightScalePersistence.TryGetState(part.GlobalId.Guid, part.PartName, out Data_JunkyardScale savedState))
 			{
-				ScalingLog.Debug("[Junkyard Scaling] Restored flight visual scale from persistent cache part=" + part.PartName + " scale=" + scale);
-				return true;
-			}
-			List<ContainedResourceDefinition> list = part.PartData?.resourceContainers;
-			ResourceContainer partResourceContainer = part.PartResourceContainer;
-			ResourceDefinitionDatabase resourceDefinitionDatabase = GameManager.Instance?.Game?.ResourceDefinitionDatabase;
-			if (part.PartName == null || part.PartName.IndexOf("tank", StringComparison.OrdinalIgnoreCase) < 0 || list == null || partResourceContainer == null || resourceDefinitionDatabase == null)
-			{
-				return false;
-			}
-			double? num = null;
-			foreach (ContainedResourceDefinition item in list)
-			{
-				if (item == null || item.capacityUnits <= 0.0)
-				{
-					continue;
-				}
-				ResourceDefinitionID resourceIDFromName = resourceDefinitionDatabase.GetResourceIDFromName(item.name);
-				if (resourceDefinitionDatabase.IsValidResourceID(resourceIDFromName))
-				{
-					double num2 = partResourceContainer.GetResourceCapacityUnits(resourceIDFromName) / item.capacityUnits;
-					if (num2 <= 0.0 || double.IsNaN(num2) || double.IsInfinity(num2))
-					{
-						return false;
-					}
-					if (num.HasValue && Math.Abs(num2 / num.Value - 1.0) > 0.01)
-					{
-						return false;
-					}
-					num = num2;
-				}
-			}
-			if (!num.HasValue || Math.Abs(num.Value - 1.0) < 0.001)
-			{
-				return false;
-			}
-			scale = (float)Math.Pow(num.Value, 1.0 / 3.0);
-			if (ScaleRules.IsValid(scale))
-			{
+				scale = savedState.Scale;
 				return ScaleRules.IsValid(scale);
 			}
+			// Resource capacity is not proof that this part was scaled. Never infer a scale
+			// from tank capacities: variants, difficulty settings, and stale vessel state can
+			// make untouched parts appear larger.
 			return false;
 		}
 	}
@@ -3005,7 +3537,7 @@ namespace JunkyardScaling
 					serializedScale.SavedAttachmentOffset = Quaternion.Inverse(offsetParent.PartTransform.rotation) * (objectAssemblyPart.WorldPosition - anchorPosition);
 					serializedScale.HasSavedAttachmentOffset = true;
 				}
-				FlightScaleBridge.Remember(serializedPart.PartGuid.Guid, serializedScale);
+				FlightScaleBridge.Remember(serializedPart.PartGuid.Guid, serializedScale, objectAssemblyPart.PartName);
 				if (Math.Abs(targetScale - 1f) < 0.001f && Math.Abs(effectiveScale - 1f) < 0.001f && !serializedScale.HasSavedAttachmentOffset)
 				{
 					return;
@@ -3068,6 +3600,8 @@ namespace JunkyardScaling
 		private static readonly FieldInfo? EngineSimulationDataField = typeof(PartComponentModule_Engine).GetField("dataEngine", BindingFlags.Instance | BindingFlags.NonPublic);
 
 		private static readonly FieldInfo? SolarPanelBehaviourDataField = typeof(Module_SolarPanel).GetField("dataSolarPanel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+		private static readonly FieldInfo? ResourceConverterBehaviourDataField = typeof(Module_ResourceConverter).GetField("_dataResourceConverter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
 		private static readonly FieldInfo? SolarPanelSimulationDataField = typeof(PartComponentModule_SolarPanel).GetField("dataSolarPanel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
@@ -3142,37 +3676,61 @@ namespace JunkyardScaling
 			IResourceContainer resourceContainer = target?.Container;
 			if (resourceContainer != null && resourceDefinitionDatabase != null)
 			{
-				Data_JunkyardScale scaleData = ScaleData;
-				if (scaleData.Resources == null)
+				try
 				{
-					scaleData.Resources = new List<Data_JunkyardScale.ResourceBaseline>();
-				}
-				double volume = new ScaleRules((ScaleRules.IsValid(scale2)) ? scale2 : 1f).Volume;
-				foreach (ResourceDefinitionID item in resourceContainer)
-				{
-					string name = resourceDefinitionDatabase.GetResourceNameFromID(item);
-					double resourceCapacityUnits = resourceContainer.GetResourceCapacityUnits(item);
-					if (!string.IsNullOrEmpty(name) && resourceCapacityUnits > 0.0 && !ScaleData.Resources.Exists((Data_JunkyardScale.ResourceBaseline r) => r.Name == name))
+					Data_JunkyardScale scaleData = ScaleData;
+					if (scaleData.Resources == null)
 					{
-						ScaleData.Resources.Add(new Data_JunkyardScale.ResourceBaseline
+						scaleData.Resources = new List<Data_JunkyardScale.ResourceBaseline>();
+					}
+					double volume = new ScaleRules((ScaleRules.IsValid(scale2)) ? scale2 : 1f).Volume;
+					foreach (ResourceDefinitionID item in resourceContainer)
+					{
+						try
 						{
-							Name = name,
-							Capacity = resourceCapacityUnits / volume
-						});
+							string name = resourceDefinitionDatabase.GetResourceNameFromID(item);
+							double resourceCapacityUnits = resourceContainer.GetResourceCapacityUnits(item);
+							if (!string.IsNullOrEmpty(name) && resourceCapacityUnits > 0.0 && !scaleData.Resources.Exists((Data_JunkyardScale.ResourceBaseline r) => r.Name == name))
+							{
+								scaleData.Resources.Add(new Data_JunkyardScale.ResourceBaseline
+								{
+									Name = name,
+									Capacity = resourceCapacityUnits / volume
+								});
+							}
+						}
+						catch (Exception exception)
+						{
+							ScalingLog.Debug("[Junkyard Scaling] Could not capture resource capacity for " + (target?.PartName ?? gameObject.name) + ": " + exception.GetBaseException().Message);
+						}
+					}
+					foreach (Data_JunkyardScale.ResourceBaseline resource in scaleData.Resources)
+					{
+						try
+						{
+							ResourceDefinitionID resourceIDFromName = resourceDefinitionDatabase.GetResourceIDFromName(resource.Name);
+							if (resourceDefinitionDatabase.IsValidResourceID(resourceIDFromName) && !(resource.Capacity < 0.0))
+							{
+								double resourceCapacityUnits2 = resourceContainer.GetResourceCapacityUnits(resourceIDFromName);
+								double resourceStoredUnits = resourceContainer.GetResourceStoredUnits(resourceIDFromName);
+								double fillRatio = resourceCapacityUnits2 > 0.0 ? Math.Max(0.0, Math.Min(1.0, resourceStoredUnits / resourceCapacityUnits2)) : 1.0;
+								double scaledCapacity = resource.Capacity * (scalePartProperties ? scaleRules.Volume : 1.0);
+								resourceContainer.SetResourceCapacity(resourceIDFromName, scaledCapacity);
+								resourceContainer.SetResourceStoredUnits(resourceIDFromName, scaledCapacity * fillRatio);
+							}
+						}
+						catch (Exception exception)
+						{
+							// Some game resource containers reject extremely large capacities. Keep that
+							// limitation from aborting SetScale before it reaches the visual geometry pass.
+							ScalingLog.Debug("[Junkyard Scaling] Could not update resource capacity for " + (target?.PartName ?? gameObject.name) + " resource=" + resource.Name + ": " + exception.GetBaseException().Message);
+						}
 					}
 				}
-				foreach (Data_JunkyardScale.ResourceBaseline resource in ScaleData.Resources)
+				catch (Exception exception)
 				{
-					ResourceDefinitionID resourceIDFromName = resourceDefinitionDatabase.GetResourceIDFromName(resource.Name);
-					if (resourceDefinitionDatabase.IsValidResourceID(resourceIDFromName) && !(resource.Capacity < 0.0))
-					{
-						double resourceCapacityUnits2 = resourceContainer.GetResourceCapacityUnits(resourceIDFromName);
-						double resourceStoredUnits = resourceContainer.GetResourceStoredUnits(resourceIDFromName);
-						double num = ((resourceCapacityUnits2 > 0.0) ? Math.Max(0.0, Math.Min(1.0, resourceStoredUnits / resourceCapacityUnits2)) : 1.0);
-					double num2 = resource.Capacity * (scalePartProperties ? scaleRules.Volume : 1.0);
-						resourceContainer.SetResourceCapacity(resourceIDFromName, num2);
-						resourceContainer.SetResourceStoredUnits(resourceIDFromName, num2 * num);
-					}
+					// Resource storage is an optional property pass; never let it block part geometry scaling.
+					ScalingLog.Debug("[Junkyard Scaling] Resource storage update skipped for " + (target?.PartName ?? gameObject.name) + ": " + exception.GetBaseException().Message);
 				}
 			}
 			ScaleData.Scale = (float)scaleRules.Linear;
@@ -3295,17 +3853,30 @@ namespace JunkyardScaling
 				ScalingLog.Debug("[Junkyard Scaling] Captured solar panel generation baseline part=" + (target?.PartName ?? gameObject.name) + " efficiency=" + ScaleData.SolarPanelEfficiencyBaseline);
 			}
 
-			if (ScaleData.ModuleFieldBaselineVersion < 1)
+			// Add newly supported module baselines even when this craft already has an
+			// older baseline version. Pre-drill-scaling saves can have version 2 set while
+			// containing no resource-converter rates.
+			if (ScaleData.ModuleFieldBaselines == null) ScaleData.ModuleFieldBaselines = new List<Data_JunkyardScale.ModuleFieldBaseline>();
+			int moduleFields = baseline?.CaptureModuleFieldBaselines(ScaleData) ?? 0;
+			List<SerializedPartModule>? rawModules = target?.RawPartModules;
+			moduleFields += ModuleFieldScaling.Capture(rawModules, ScaleData.ModuleFieldBaselines);
+			Module_ResourceConverter? converterModule = GetResourceConverterModule(target);
+			Data_ResourceConverter? converterData = GetResourceConverterData(converterModule);
+			if (converterData != null)
 			{
-				if (ScaleData.ModuleFieldBaselines == null) ScaleData.ModuleFieldBaselines = new List<Data_JunkyardScale.ModuleFieldBaseline>();
-				int moduleFields = baseline?.CaptureModuleFieldBaselines(ScaleData) ?? 0;
-				moduleFields += ModuleFieldScaling.Capture(target?.RawPartModules, ScaleData.ModuleFieldBaselines);
-				if (moduleFields > 0)
-				{
-					ScaleData.ModuleFieldBaselineVersion = 1;
-					captured = true;
-					ScalingLog.Debug("[Junkyard Scaling] Captured SDK module-field baselines part=" + (target?.PartName ?? gameObject.name) + " fields=" + ScaleData.ModuleFieldBaselines.Count);
-				}
+				int previousBaselineCount = ScaleData.ModuleFieldBaselines.Count;
+				ModuleFieldScaling.CaptureRuntimeDataObject(converterData, ScaleData, target?.GlobalId.Guid ?? Guid.Empty, target?.PartName ?? gameObject.name);
+				moduleFields += ScaleData.ModuleFieldBaselines.Count - previousBaselineCount;
+			}
+			if (moduleFields > 0)
+			{
+				ScaleData.ModuleFieldBaselineVersion = Math.Max(ScaleData.ModuleFieldBaselineVersion, 2);
+				captured = true;
+				ScalingLog.Debug("[Junkyard Scaling] Added SDK module-field baselines part=" + (target?.PartName ?? gameObject.name) + " newFields=" + moduleFields + " totalFields=" + ScaleData.ModuleFieldBaselines.Count);
+			}
+			else if (rawModules != null)
+			{
+				ScaleData.ModuleFieldBaselineVersion = Math.Max(ScaleData.ModuleFieldBaselineVersion, 2);
 			}
 
 			if (captured) SynchronizeSerializedData(target);
@@ -3458,6 +4029,21 @@ namespace JunkyardScaling
 			return gameObject.GetComponent<Module_SolarPanel>();
 		}
 
+		private Module_ResourceConverter? GetResourceConverterModule(ObjectAssemblyPart? target)
+		{
+			if (target != null && target.TryGetModule<Module_ResourceConverter>(out Module_ResourceConverter found) && found != null) return found;
+			return gameObject.GetComponent<Module_ResourceConverter>();
+		}
+
+		private static Data_ResourceConverter? GetResourceConverterData(Module_ResourceConverter? module)
+		{
+			if (module == null) return null;
+			Data_ResourceConverter? liveData = ResourceConverterBehaviourDataField?.GetValue(module) as Data_ResourceConverter;
+			if (liveData != null) return liveData;
+			if (module.DataModules != null && module.DataModules.TryGetValue(typeof(Data_ResourceConverter), out ModuleData value) && value is Data_ResourceConverter converterData) return converterData;
+			return null;
+		}
+
 		private static Data_SolarPanel? GetSolarPanelData(Module_SolarPanel? module)
 		{
 			if (module == null) return null;
@@ -3519,7 +4105,7 @@ namespace JunkyardScaling
 			{
 				scaleData.SolarPanelEfficiencyBaseline = solarPanelData.EfficiencyMultiplier;
 				scaleData.SolarPanelEfficiencyBaselineVersion = 1;
-				FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData);
+			FlightScalePersistence.Remember(part.GlobalId.Guid, scaleData, part.PartName);
 			}
 			double areaMultiplier = enabled ? new ScaleRules(scaleData.Scale).Area : 1.0;
 			solarPanelData.EfficiencyMultiplier = scaleData.SolarPanelEfficiencyBaseline * (float)areaMultiplier;
@@ -3653,6 +4239,23 @@ namespace JunkyardScaling
 			ModuleFieldScaling.ApplyToSerializedModules(partData?.serializedPartModules, ScaleData, scale, scalePartProperties);
 			ModuleFieldScaling.ApplyToSerializedModules(target?.RawPartModules, ScaleData, scale, scalePartProperties);
 
+			// Keep the live converter module in sync as well as serialized part data.
+			// Redux caches its ingredient/product rates, so refresh that cache before launch.
+			Module_ResourceConverter? resourceConverterModule = GetResourceConverterModule(target);
+			Data_ResourceConverter? resourceConverterData = GetResourceConverterData(resourceConverterModule);
+			if (resourceConverterModule != null && resourceConverterData != null)
+			{
+				ModuleFieldScaling.ApplyToRuntimeDataObject(resourceConverterData, ScaleData, (float)scale, scalePartProperties, target?.GlobalId.Guid ?? Guid.Empty, partName);
+				if (resourceConverterModule.DataModules != null) resourceConverterModule.DataModules[typeof(Data_ResourceConverter)] = resourceConverterData;
+				ResourceConverterBehaviourDataField?.SetValue(resourceConverterModule, resourceConverterData);
+				ModuleFieldScaling.ApplyToSerializedModules(partData?.serializedPartModules, ScaleData, scale, scalePartProperties);
+				ModuleFieldScaling.ApplyToSerializedModules(target?.RawPartModules, ScaleData, scale, scalePartProperties);
+				ReplaceRawModuleData(target, resourceConverterModule.PartComponentModuleType, typeof(Module_ResourceConverter), resourceConverterData);
+				ModuleFieldScaling.RefreshResourceConverterRuntime(resourceConverterData, resourceConverterModule.ComponentModule, partName);
+				int rateBaselineCount = ScaleData.ModuleFieldBaselines.Count(b => b.DataType == typeof(Data_ResourceConverter).FullName && b.FieldName.StartsWith("$ResourceConverterRate$", StringComparison.Ordinal));
+				ScalingLog.Debug("[Junkyard Scaling] Applied resource converter rates part=" + partName + " scale=" + scale + " propertyScaling=" + scalePartProperties + " rateBaselines=" + rateBaselineCount);
+			}
+
 			Module_Engine? engineModule = GetEngineModule(target);
 			Data_Engine? sourceEngine = GetEngineData(engineModule);
 			if (engineModule != null && sourceEngine != null && ScaleData.EngineThrustBaselineVersion >= 1)
@@ -3771,7 +4374,7 @@ namespace JunkyardScaling
 			{
 				foreach (SerializedPartModule serialized in partData.serializedPartModules)
 				{
-					if (serialized.BehaviourType == typeof(Module_Engine) || serialized.BehaviourType == typeof(Module_Decouple) || serialized.BehaviourType == typeof(Module_SolarPanel))
+					if (serialized.BehaviourType == typeof(Module_Engine) || serialized.BehaviourType == typeof(Module_Decouple) || serialized.BehaviourType == typeof(Module_SolarPanel) || serialized.BehaviourType == typeof(Module_ResourceConverter))
 					{
 						ReplaceRawSerializedPartModule(target.RawPartModules, serialized);
 					}
@@ -4090,6 +4693,9 @@ namespace JunkyardScaling
 				}
 			}
 			ScaleHierarchy.ApplyDescendantLocalScales(part);
+			if (part.TryGetModule<Module_Fairing>(out var fairing) && fairing != null)
+			{
+			}
 		}
 
 		public void Reset()
@@ -5613,9 +6219,11 @@ namespace JunkyardScaling
 
 		public int CaptureModuleFieldBaselines(Data_JunkyardScale target)
 		{
-			if (target == null || target.ModuleFieldBaselineVersion >= 1) return 0;
+			if (target == null || sourceDefinition.serializedPartModules == null) return 0;
 			if (target.ModuleFieldBaselines == null) target.ModuleFieldBaselines = new List<Data_JunkyardScale.ModuleFieldBaseline>();
-			return ModuleFieldScaling.Capture(sourceDefinition.serializedPartModules, target.ModuleFieldBaselines);
+			int captured = ModuleFieldScaling.Capture(sourceDefinition.serializedPartModules, target.ModuleFieldBaselines);
+			target.ModuleFieldBaselineVersion = Math.Max(target.ModuleFieldBaselineVersion, 2);
+			return captured;
 		}
 
 		public double ScaledMass(double scale)
@@ -5653,7 +6261,23 @@ namespace JunkyardScaling
 			double linear = new ScaleRules(scale).Linear;
 			List<ContainedResourceDefinition> resourceContainers = ScaledResources(scalePartProperties ? scale : 1.0);
 			target.mass = (float)(mass * propertyVolume);
-			target.cost = checked((int)Math.Round(cost * propertyVolume, MidpointRounding.AwayFromZero));
+			double scaledCost = cost * propertyVolume;
+			if (double.IsNaN(scaledCost))
+			{
+				target.cost = (int)Math.Round(cost, MidpointRounding.AwayFromZero);
+			}
+			else if (scaledCost >= int.MaxValue)
+			{
+				target.cost = int.MaxValue;
+			}
+			else if (scaledCost <= int.MinValue)
+			{
+				target.cost = int.MinValue;
+			}
+			else
+			{
+				target.cost = (int)Math.Round(scaledCost, MidpointRounding.AwayFromZero);
+			}
 			target.crashTolerance = crashTolerance * (scalePartProperties ? linear : 1.0);
 			double forceExponent = ModuleFieldScaling.HasWheelModule(sourceDefinition.serializedPartModules) ? 3.0 : 2.0;
 			double forceTolerance = ModuleFieldScaling.HasWheelModule(sourceDefinition.serializedPartModules) ? ScaleRules.WheelStressToleranceMultiplier : ScaleRules.JointStressToleranceMultiplier;
@@ -5792,6 +6416,8 @@ namespace JunkyardScaling
 		}
 	}
 }
+
+
 
 
 

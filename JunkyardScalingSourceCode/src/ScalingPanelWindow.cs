@@ -307,7 +307,6 @@ internal static class ScalingPanelWindow
 		scaleSlider.style.marginBottom = 8f;
 		scaleSlider.RegisterCallback<PointerDownEvent>(_ => scaleSliderUserInput = true, TrickleDown.TrickleDown);
 		scaleSlider.RegisterCallback<PointerUpEvent>(_ => scaleSliderUserInput = false);
-		scaleSlider.RegisterCallback<PointerCaptureOutEvent>(_ => scaleSliderUserInput = false);
 		scaleSlider.RegisterCallback<KeyDownEvent>(_ => scaleSliderUserInput = true, TrickleDown.TrickleDown);
 		scaleSlider.RegisterCallback<KeyUpEvent>(_ => scaleSliderUserInput = false);
 		scaleSlider.RegisterValueChangedCallback(evt =>
@@ -745,11 +744,18 @@ internal static class ScalingPanelWindow
 			float low = hasPart ? ScalePreview.MinSizeMeters : ScalingSettings.MinSizeMeters;
 			float high = hasPart ? ScalePreview.MaxSizeMeters : ScalingSettings.MaxSizeMeters;
 			if (high <= low) high = low + 0.001f;
-			scaleSlider.lowValue = Mathf.Min(scaleSlider.lowValue, low);
-			scaleSlider.highValue = Mathf.Max(scaleSlider.highValue, high);
-			scaleSlider.lowValue = low;
-			scaleSlider.highValue = high;
-			scaleSlider.SetValueWithoutNotify(hasPart ? Mathf.Clamp(ScalePreview.CurrentSizeMeters, low, high) : low);
+			if (!Mathf.Approximately(scaleSlider.lowValue, low) || !Mathf.Approximately(scaleSlider.highValue, high))
+			{
+				scaleSlider.lowValue = Mathf.Min(scaleSlider.lowValue, low);
+				scaleSlider.highValue = Mathf.Max(scaleSlider.highValue, high);
+				scaleSlider.lowValue = low;
+				scaleSlider.highValue = high;
+			}
+			float sliderValue = hasPart ? Mathf.Clamp(ScalePreview.CurrentSizeMeters, low, high) : low;
+			if (!Mathf.Approximately(scaleSlider.value, sliderValue))
+			{
+				scaleSlider.SetValueWithoutNotify(sliderValue);
+			}
 			scaleSlider.SetEnabled(hasPart);
 		}
 		if (scaleField != null)

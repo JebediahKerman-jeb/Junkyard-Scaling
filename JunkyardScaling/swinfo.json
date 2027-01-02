@@ -3,8 +3,8 @@
   "mod_id": "JunkyardScaling",
   "name": "Junkyard Scaling",
   "author": "Jebediah Kerman, Codex",
-  "description": "KSP 2 Redux mod for scaling parts and crafts, with resources, part properties, and scale-aware zoom.",
-  "version": "1.2.0",
+  "description": "Resize parts and craft in the VAB, with resource, thrust, and supported module scaling.",
+  "version": "1.2.6",
   "main_assembly": "JunkyardScaling.dll",
   "ksp2_version": {
     "min": "0.2.9",
